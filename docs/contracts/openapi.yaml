@@ -1,0 +1,330 @@
+openapi: 3.1.0
+info:
+  title: ReportersWatch Anonymization API
+  version: 1.0.0
+  description: >
+    Lokalne REST API systemu automatycznej anonimizacji nagrań wideo, audio i transmisji RTSP.
+    Wszystkie komunikaty błędów w języku polskim. Sesje oparte o ciasteczko HttpOnly, Secure, SameSite=Strict.
+servers:
+  - url: /api
+paths:
+  /health:
+    get:
+      summary: Stan usługi backendu
+      responses:
+        "200":
+          description: OK
+  /auth/login:
+    post:
+      summary: Logowanie dwuskładnikowe (login + hasło + kod TOTP 6 cyfr)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [login, password, totp_code]
+              properties:
+                login: { type: string }
+                password: { type: string }
+                totp_code: { type: string, pattern: "^[0-9]{6}$" }
+      responses:
+        "200":
+          description: Zalogowano; ustawia ciasteczko `rw_session` (HttpOnly, Secure, SameSite=Strict)
+        "401":
+          description: Błędny login, hasło lub kod TOTP
+        "423":
+          description: Konto zablokowane na 15 minut po 5 nieudanych próbach
+  /auth/logout:
+    post:
+      summary: Wylogowanie i usunięcie sesji na serwerze
+      responses:
+        "204":
+          description: Wylogowano
+  /auth/me:
+    get:
+      summary: Dane zalogowanego użytkownika i rola
+      responses:
+        "200":
+          description: "{ id, login, role }"
+        "401":
+          description: Brak aktywnej sesji lub sesja wygasła (30 min bezczynności)
+
+  /users:
+    get:
+      summary: Lista użytkowników (tylko Administrator)
+      responses:
+        "200": { description: Lista użytkowników }
+    post:
+      summary: Utworzenie konta i wygenerowanie sekretu TOTP (tylko Administrator)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [login, password, role]
+              properties:
+                login: { type: string }
+                password: { type: string, minLength: 8 }
+                role: { type: string, enum: [editor, restorer, admin] }
+      responses:
+        "201":
+          description: Zwraca utworzonego użytkownika oraz jednorazowy `totp_secret` i `otpauth_uri`
+  /users/{user_id}:
+    patch:
+      summary: Zmiana roli lub odblokowanie konta (tylko Administrator)
+      responses:
+        "200": { description: Zaktualizowano }
+    delete:
+      summary: Usunięcie użytkownika (tylko Administrator)
+      responses:
+        "204": { description: Usunięto }
+
+  /settings/retention:
+    get:
+      summary: Pobranie domyślnego okresu retencji (5..604800 s)
+      responses:
+        "200": { description: "{ default_retention_s }" }
+    put:
+      summary: Ustawienie domyślnego okresu retencji (tylko Administrator)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [default_retention_s]
+              properties:
+                default_retention_s: { type: integer, minimum: 5, maximum: 604800 }
+      responses:
+        "200": { description: Zapisano i zalogowano w AuditEvent }
+
+  /reporters:
+    get:
+      summary: Lista profili reporterów (Redaktor i Administrator)
+      responses:
+        "200": { description: Lista profili (id, name, photo_count, voice_duration_s, consent_at) }
+    post:
+      summary: Utworzenie profilu reportera (3-10 zdjęć, próbka głosu >=30s, zgoda RODO; tylko Administrator)
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [name, consent_at, photos, voice_sample]
+              properties:
+                name: { type: string }
+                consent_at: { type: integer, description: "Unix epoch daty zgody RODO art. 9" }
+                photos:
+                  type: array
+                  minItems: 3
+                  maxItems: 10
+                  items: { type: string, format: binary }
+                voice_sample: { type: string, format: binary }
+      responses:
+        "201": { description: Profil utworzony }
+        "422": { description: Zdjęcie bez dokładnie 1 twarzy, zła liczba zdjęć lub próbka głosu < 30 s }
+  /reporters/{reporter_id}:
+    delete:
+      summary: Usunięcie profilu reportera (tylko Administrator)
+      responses:
+        "204": { description: Usunięto }
+
+  /tasks:
+    get:
+      summary: Lista własnych zadań Redaktora
+      responses:
+        "200": { description: Lista zadań z postępem i statusem }
+    post:
+      summary: Przesłanie pliku MP4/MOV/MP3, walidacja po zawartości, szyfrowanie AES-256-GCM i kolejkowanie
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file, scope_face, scope_txt, scope_voice]
+              properties:
+                file: { type: string, format: binary }
+                scope_face: { type: boolean }
+                scope_txt: { type: boolean }
+                scope_voice: { type: boolean }
+                reporter_id: { type: string, format: uuid, nullable: true }
+                retention_s: { type: integer, minimum: 5, maximum: 604800, nullable: true }
+      responses:
+        "201": { description: "{ id, status: 'queued', ... }" }
+        "400": { description: Błąd walidacji (niepoprawny format/kodek/rozdzielczość/czas >30 min/brak zakresu) }
+  /tasks/{task_id}:
+    get:
+      summary: Szczegóły zadania, status, postęp %, statystyki (Redaktor - własne)
+      responses:
+        "200": { description: Szczegóły zadania }
+    delete:
+      summary: Usunięcie wyniku zanonimizowanego zadania (Redaktor - własne)
+      responses:
+        "204": { description: Usunięto }
+
+  /tasks/{task_id}/review:
+    get:
+      summary: Dane przeglądu — ścieżki masek (Track) i odszyfrowane segmenty mowy (SpeechSegment)
+      responses:
+        "200": { description: "{ task, tracks, speech_segments, preview_url }" }
+  /tasks/{task_id}/preview:
+    get:
+      summary: Strumieniowanie wersji roboczej (z obsługą nagłówka Range)
+      responses:
+        "200": { description: Wideo/Audio robocze }
+        "206": { description: Część pliku (Range) }
+  /tasks/{task_id}/corrections:
+    post:
+      summary: Zapisanie korekt redaktora (dodanie/włączenie/wyłączenie masek, przełączenie keep/beep segmentów)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                disabled_track_ids: { type: array, items: { type: string, format: uuid } }
+                enabled_track_ids: { type: array, items: { type: string, format: uuid } }
+                manual_tracks:
+                  type: array
+                  items:
+                    type: object
+                    required: [category, frame, x, y, w, h]
+                    properties:
+                      category: { type: string, enum: [face, plate, text] }
+                      frame: { type: integer, minimum: 0 }
+                      x: { type: integer }
+                      y: { type: integer }
+                      w: { type: integer, minimum: 1 }
+                      h: { type: integer, minimum: 1 }
+                speech_updates:
+                  type: array
+                  items:
+                    type: object
+                    required: [segment_id, action]
+                    properties:
+                      segment_id: { type: string, format: uuid }
+                      action: { type: string, enum: [keep, beep] }
+                manual_speech_beeps:
+                  type: array
+                  items:
+                    type: object
+                    required: [start_ms, end_ms]
+                    properties:
+                      start_ms: { type: integer, minimum: 0 }
+                      end_ms: { type: integer, minimum: 1 }
+      responses:
+        "200": { description: Zaktualizowano korekty (dla manual_tracks zleca śledzenie do przodu) }
+  /tasks/{task_id}/approve:
+    post:
+      summary: Zatwierdzenie zadania — generuje plik końcowy i ustawia status approved
+      responses:
+        "202": { description: Rozpoczęto renderowanie końcowe lub zatwierdzono }
+  /tasks/{task_id}/result:
+    get:
+      summary: Pobranie pliku końcowego (wyłącznie gdy status == approved)
+      responses:
+        "200": { description: Plik wynikowy w oryginalnym kontenerze/kodeku }
+        "409": { description: Zadanie nie zostało jeszcze zatwierdzone }
+
+  /live:
+    get:
+      summary: Lista transmisji na żywo (Redaktor)
+      responses:
+        "200": { description: Lista sesji RTSP }
+  /live/start:
+    post:
+      summary: Uruchomienie anonimizacji transmisji na żywo RTSP (Redaktor)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [source_url, scope_face, scope_txt, scope_voice]
+              properties:
+                source_url: { type: string }
+                scope_face: { type: boolean }
+                scope_txt: { type: boolean }
+                scope_voice: { type: boolean }
+                reporter_id: { type: string, format: uuid, nullable: true }
+                retention_s: { type: integer, minimum: 5, maximum: 604800, nullable: true }
+      responses:
+        "201": { description: "{ task_id, output_rtsp_url, status }" }
+  /live/{task_id}/stop:
+    post:
+      summary: Zatrzymanie transmisji na żywo i zapisanie statystyk
+      responses:
+        "200": { description: Zatrzymano }
+  /live/{task_id}/status:
+    get:
+      summary: Telemetria transmisji (latency_ms, fps, failsafe_active, buffer_fill_s)
+      responses:
+        "200": { description: Bieżący stan strumienia }
+
+  /restore/tasks:
+    get:
+      summary: Lista zadań z dostępnym zaszyfrowanym oryginałem (wyłącznie Uprawniony do odtworzenia)
+      responses:
+        "200": { description: Lista zadań przed upływem retencji }
+  /restore/{task_id}:
+    post:
+      summary: Odtworzenie oryginału (wyłącznie Uprawniony do odtworzenia + hasło klucza + ponowny TOTP)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [key_password, totp_code]
+              properties:
+                key_password: { type: string }
+                totp_code: { type: string, pattern: "^[0-9]{6}$" }
+      responses:
+        "200":
+          description: Strumień odszyfrowanego oryginału + nagłówek `X-Content-SHA256`
+        "403":
+          description: Brak uprawnień lub błędny TOTP / hasło klucza
+        "410":
+          description: Okres retencji upłynął — oryginał i klucz zostały usunięte
+
+  /audit:
+    get:
+      summary: Niezmienny dziennik audytu (Administrator i Uprawniony do odtworzenia)
+      parameters:
+        - { name: action, in: query, schema: { type: string } }
+        - { name: user_id, in: query, schema: { type: string, format: uuid } }
+        - { name: task_id, in: query, schema: { type: string, format: uuid } }
+        - { name: from_ts, in: query, schema: { type: integer } }
+        - { name: to_ts, in: query, schema: { type: integer } }
+        - { name: limit, in: query, schema: { type: integer, default: 100 } }
+        - { name: offset, in: query, schema: { type: integer, default: 0 } }
+      responses:
+        "200": { description: Lista zdarzeń audytu }
+
+  /stats/tasks/{task_id}:
+    get:
+      summary: Statystyki pojedynczego pliku (WF-30; Redaktor i Administrator)
+      responses:
+        "200":
+          description: "{ task_id, faces, plates, texts, words_removed, frames, fps, rtf, bytes_in, duration_s }"
+  /stats/global:
+    get:
+      summary: Statystyki globalne za okres (WF-31; Redaktor i Administrator)
+      parameters:
+        - { name: from_ts, in: query, schema: { type: integer } }
+        - { name: to_ts, in: query, schema: { type: integer } }
+      responses:
+        "200": { description: Zagregowane metryki za okres }
+  /stats/global/export.csv:
+    get:
+      summary: Eksport statystyk globalnych do CSV UTF-8 BOM (WF-31)
+      parameters:
+        - { name: from_ts, in: query, schema: { type: integer } }
+        - { name: to_ts, in: query, schema: { type: integer } }
+      responses:
+        "200": { description: Plik text/csv }
