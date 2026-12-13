@@ -339,10 +339,16 @@ def test_task_impl_encrypted_storage_and_ephemeral_cleanup(tmp_path: Path, monke
 
     # Speech segments in DB are encrypted with AES-256-GCM and decrypt back cleanly
     with engine.connect() as conn:
+        task_row = conn.execute(
+            text("SELECT status, progress_pct FROM tasks WHERE id = :tid"),
+            {"tid": task_id},
+        ).mappings().one()
         rows = conn.execute(
             text("SELECT text_encrypted, pii_type, action FROM speech_segments WHERE task_id = :tid ORDER BY start_ms"),
             {"tid": task_id},
         ).mappings().all()
+    assert task_row["status"] == "processing"
+    assert task_row["progress_pct"] == 95
     assert len(rows) == 2
     decrypted_texts = [decrypt_field(bytes(r["text_encrypted"]), master_key, aad=b"rw-field").decode("utf-8") for r in rows]
     assert pesel in decrypted_texts[1]
@@ -361,3 +367,135 @@ def test_task_impl_encrypted_storage_and_ephemeral_cleanup(tmp_path: Path, monke
     assert render_res["task_id"] == task_id
     assert Path(render_res["audio_path"]).exists()
     assert [p.name for p in (storage_root / "work").iterdir()] == [task_id]
+
+
+def test_process_file_video_format_does_not_pin_progress_at_95(tmp_path: Path, monkeypatch) -> None:
+    """For video tasks, audio_worker must not jump progress_pct to 95% while video_worker runs."""
+    from audio_worker import tasks as audio_tasks
+
+    db_path = tmp_path / "audio_video_progress.db"
+    engine = create_engine(f"sqlite:///{db_path}", future=True)
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                CREATE TABLE reporter_profiles (
+                    id TEXT PRIMARY KEY,
+                    voice_embedding_encrypted BLOB NOT NULL
+                )
+                """
+            )
+        )
+        conn.execute(
+            text(
+                """
+                CREATE TABLE tasks (
+                    id TEXT PRIMARY KEY,
+                    media_format TEXT,
+                    scope_voice BOOLEAN NOT NULL,
+                    reporter_id TEXT,
+                    status TEXT NOT NULL,
+                    progress_pct INTEGER NOT NULL,
+                    error_message TEXT,
+                    processing_wrapped_key BLOB
+                )
+                """
+            )
+        )
+        conn.execute(
+            text(
+                """
+                CREATE TABLE encrypted_originals (
+                    task_id TEXT PRIMARY KEY,
+                    path TEXT NOT NULL,
+                    nonce BLOB NOT NULL
+                )
+                """
+            )
+        )
+        conn.execute(
+            text(
+                """
+                CREATE TABLE speech_segments (
+                    id TEXT PRIMARY KEY,
+                    task_id TEXT NOT NULL,
+                    speaker TEXT NOT NULL,
+                    start_ms INTEGER NOT NULL,
+                    end_ms INTEGER NOT NULL,
+                    text_encrypted BLOB NOT NULL,
+                    pii_type TEXT NULL,
+                    action TEXT NOT NULL,
+                    source TEXT NOT NULL,
+                    is_reporter BOOLEAN NOT NULL
+                )
+                """
+            )
+        )
+
+    master_key = b"K" * 32
+    task_id = str(uuid.uuid4())
+    sr = 16000
+    sig = synthesize_voiced_speech(200.0, (650.0, 1950.0, 2900.0), duration_s=1.0, sample_rate=sr)
+
+    src_wav = tmp_path / "plain_src.wav"
+    write_wav_mono(src_wav, sig, sr)
+
+    dek = generate_dek()
+    nonce = generate_nonce()
+    storage_root = tmp_path / "storage"
+    enc_path = storage_root / "originals" / f"{task_id}.enc"
+    with open(src_wav, "rb") as f:
+        encrypt_stream_to_file(f, enc_path, dek, nonce, task_id)
+    src_wav.unlink()
+
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                INSERT INTO tasks (id, media_format, scope_voice, reporter_id, status, progress_pct)
+                VALUES (:id, 'mp4', 1, NULL, 'queued', 0)
+                """
+            ),
+            {"id": task_id},
+        )
+        conn.execute(
+            text("INSERT INTO encrypted_originals (task_id, path, nonce) VALUES (:tid, :path, :nonce)"),
+            {"tid": task_id, "path": str(enc_path), "nonce": nonce},
+        )
+
+    # Stub media I/O so the test runs without ffmpeg/mp4 muxing
+    monkeypatch.setattr(audio_tasks, "has_audio_stream", lambda _p: True)
+    monkeypatch.setattr(audio_tasks, "decode_audio_to_pcm", lambda _p, target_sr=None, work_dir=None: (sig, sr))
+    monkeypatch.setattr(
+        audio_tasks,
+        "encode_audio_output",
+        lambda _samples, sample_rate, output_path, media_format, work_dir=None: output_path.write_bytes(b"m4a"),
+    )
+
+    embedder = VoiceEmbedder(prefer_speechbrain=False)
+    stub_pipe = AudioAnonymizerPipeline(
+        scope_voice=True,
+        asr=_StubAsr([]),  # type: ignore[arg-type]
+        pii_detector=PiiDetector(use_presidio=False),
+        embedder=embedder,
+        diarizer=SpeakerDiarizer(embedder=embedder),
+        modulator=VoiceModulator(use_pyworld=True),
+    )
+
+    dek_b64 = base64.b64encode(dek).decode("ascii")
+    process_file_impl(
+        task_id,
+        dek_b64,
+        engine=engine,
+        pipeline=stub_pipe,
+        storage_root=storage_root,
+        master_key=master_key,
+    )
+
+    with engine.connect() as conn:
+        task_row = conn.execute(
+            text("SELECT status, progress_pct FROM tasks WHERE id = :tid"),
+            {"tid": task_id},
+        ).mappings().one()
+    assert task_row["status"] == "processing"
+    assert task_row["progress_pct"] == 5

@@ -43,6 +43,8 @@ from audio_worker.pipeline import AudioAnonymizerPipeline
 
 logger = logging.getLogger(__name__)
 
+_AUDIO_ONLY_FORMATS = frozenset({"mp3", "wav", "m4a", "aac", "ogg", "flac"})
+
 
 def _decode_dek(dek_b64: str) -> bytes:
     dek = base64.b64decode(dek_b64.encode("ascii"))
@@ -81,6 +83,7 @@ def process_file_impl(
     ctx = load_task_audio_context(db_engine, task_id, master_key=key)
     enc_path = _resolve_encrypted_original(task_id, ctx.original_path)
     ext = ctx.media_format.strip().lower().lstrip(".") or "mp4"
+    is_audio_only = ext in _AUDIO_ONLY_FORMATS
     out_ext = output_audio_extension(ext)
 
     out_dir = work_dir_path(task_id, root=root)
@@ -90,7 +93,9 @@ def process_file_impl(
     # Task-scoped ephemeral scratch dir: decrypted original & intermediate PCM
     # are securely wiped in `finally:` without racing with parallel video worker.
     scratch_key = f"{task_id}_audio_{uuid.uuid4().hex[:8]}"
-    update_task_progress(db_engine, task_id, 15, set_processing=True)
+    # For video files, video.process_file runs in parallel and owns the 5..90% bar;
+    # audio_worker only transitions queued -> processing so it never pins UI at 95%.
+    update_task_progress(db_engine, task_id, 15 if is_audio_only else 5, set_processing=True)
 
     try:
         with ephemeral_work_dir(scratch_key, root=root) as scratch_dir:
@@ -108,7 +113,8 @@ def process_file_impl(
                 }
 
             samples, sr = decode_audio_to_pcm(input_path, target_sr=None, work_dir=scratch_dir)
-            update_task_progress(db_engine, task_id, 40)
+            if is_audio_only:
+                update_task_progress(db_engine, task_id, 40)
 
             pipe = pipeline or AudioAnonymizerPipeline(
                 scope_voice=ctx.scope_voice,
@@ -120,7 +126,8 @@ def process_file_impl(
                 reporter_voice_embedding=ctx.reporter_voice_embedding,
                 scope_voice=ctx.scope_voice,
             )
-            update_task_progress(db_engine, task_id, 80)
+            if is_audio_only:
+                update_task_progress(db_engine, task_id, 80)
 
             save_auto_speech_segments(db_engine, task_id, speech_records, master_key=key)
             encode_audio_output(
@@ -130,7 +137,8 @@ def process_file_impl(
                 media_format=ext,
                 work_dir=scratch_dir,
             )
-            update_task_progress(db_engine, task_id, 95)
+            if is_audio_only:
+                update_task_progress(db_engine, task_id, 95)
 
         elapsed = round(time.monotonic() - t0, 3)
         return {
