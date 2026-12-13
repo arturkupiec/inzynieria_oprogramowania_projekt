@@ -76,7 +76,8 @@ class VideoAnonymizerPipeline:
         face_score_threshold: float = FACE_SCORE_THRESHOLD,
         reporter_threshold: float = REPORTER_COSINE_THRESHOLD,
         hold_seconds: float = MASK_HOLD_SECONDS,
-        text_detect_interval: int = 3,
+        face_detect_interval: int | None = None,
+        text_detect_interval: int | None = None,
         device: str | None = None,
         detect_max_width: int | None = None,
         face_detector: Any | None = None,
@@ -104,8 +105,22 @@ class VideoAnonymizerPipeline:
         self.reporter_threshold = float(reporter_threshold)
         self.hold_seconds = float(hold_seconds)
         self.max_lost_frames = hold_frames(self.fps, self.hold_seconds)
-        self.text_detect_interval = max(1, int(text_detect_interval))
+        if face_detect_interval is not None:
+            self.face_detect_interval = max(1, int(face_detect_interval))
+        else:
+            try:
+                self.face_detect_interval = max(1, int(os.getenv("VIDEO_FACE_DETECT_INTERVAL", "1") or "1"))
+            except ValueError:
+                self.face_detect_interval = 1
+        if text_detect_interval is not None:
+            self.text_detect_interval = max(1, int(text_detect_interval))
+        else:
+            try:
+                self.text_detect_interval = max(1, int(os.getenv("VIDEO_TEXT_DETECT_INTERVAL", "3") or "3"))
+            except ValueError:
+                self.text_detect_interval = 3
         self.device = device
+        self._apply_cpu_thread_limits()
         if detect_max_width is not None:
             self.detect_max_width = max(0, int(detect_max_width))
         else:
@@ -125,6 +140,25 @@ class VideoAnonymizerPipeline:
         self._text_plate_detector = text_plate_detector
 
         self._init_trackers()
+
+    def _apply_cpu_thread_limits(self) -> None:
+        raw_threads = os.getenv("TORCH_NUM_THREADS") or os.getenv("OMP_NUM_THREADS")
+        if not raw_threads:
+            return
+        try:
+            n_threads = max(1, int(raw_threads))
+        except ValueError:
+            return
+        try:
+            cv2.setNumThreads(n_threads)
+        except Exception:
+            pass
+        try:
+            import torch  # type: ignore
+
+            torch.set_num_threads(n_threads)
+        except Exception:
+            pass
 
     def _init_trackers(self) -> None:
         self._face_tracker = ByteTracker(
@@ -267,19 +301,23 @@ class VideoAnonymizerPipeline:
 
         # 1. Faces (WF-10, WF-11, NF-01)
         if self.scope_face:
-            raw_faces = self.face_detector.detect(det_frame)
-            face_dets = [
-                Detection(
-                    d.x * scale_x,
-                    d.y * scale_y,
-                    d.w * scale_x,
-                    d.h * scale_y,
-                    d.score,
-                    category="face",
-                )
-                for d in raw_faces
-            ]
-            face_tracks = self._face_tracker.update(face_dets, frame_idx)
+            run_face_det = (frame_idx % self.face_detect_interval == 0)
+            if run_face_det:
+                raw_faces = self.face_detector.detect(det_frame)
+                face_dets = [
+                    Detection(
+                        d.x * scale_x,
+                        d.y * scale_y,
+                        d.w * scale_x,
+                        d.h * scale_y,
+                        d.score,
+                        category="face",
+                    )
+                    for d in raw_faces
+                ]
+                face_tracks = self._face_tracker.update(face_dets, frame_idx)
+            else:
+                face_tracks = self._face_tracker.predict(frame_idx)
             for t in face_tracks:
                 rec = self._get_or_create_record("face", t, frame_bgr)
                 exp = expand_box(t.x, t.y, t.w, t.h, self.margin_pct, fw, fh)

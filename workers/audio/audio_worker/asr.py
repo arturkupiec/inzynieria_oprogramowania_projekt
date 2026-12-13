@@ -183,7 +183,12 @@ class AsrTranscriber:
                     "local_files_only": use_local_only,
                 }
                 if dev == "cpu":
-                    kwargs["cpu_threads"] = max(1, min(8, os.cpu_count() or 4))
+                    env_threads = os.getenv("OMP_NUM_THREADS")
+                    try:
+                        cpu_threads = int(env_threads) if env_threads else min(8, os.cpu_count() or 4)
+                    except ValueError:
+                        cpu_threads = min(8, os.cpu_count() or 4)
+                    kwargs["cpu_threads"] = max(1, cpu_threads)
                 self._model = WhisperModel(model_target, **kwargs)
                 self.device = dev
                 self.compute_type = ct

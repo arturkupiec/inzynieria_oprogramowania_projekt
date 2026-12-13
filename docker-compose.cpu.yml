@@ -11,18 +11,55 @@ services:
     build:
       args:
         BASE_IMAGE: python:3.12-slim-bookworm
+    command:
+      [
+        "celery",
+        "-A",
+        "video_worker.celery_app",
+        "worker",
+        "-Q",
+        "video",
+        "--concurrency=1",
+        "--max-tasks-per-child=1",
+        "-l",
+        "INFO"
+      ]
     environment:
       DEVICE: cpu
       VIDEO_DETECT_MAX_WIDTH: "640"
+      VIDEO_FACE_DETECT_INTERVAL: "4"
+      VIDEO_TEXT_DETECT_INTERVAL: "12"
+      OMP_NUM_THREADS: "2"
+      MKL_NUM_THREADS: "2"
+      OPENBLAS_NUM_THREADS: "2"
+      TORCH_NUM_THREADS: "2"
+    cpus: 3.0
     deploy: !reset null
 
   worker-audio:
     build:
       args:
         BASE_IMAGE: python:3.12-slim-bookworm
+    command:
+      [
+        "celery",
+        "-A",
+        "audio_worker.celery_app",
+        "worker",
+        "-Q",
+        "audio",
+        "--concurrency=1",
+        "--max-tasks-per-child=1",
+        "-l",
+        "INFO"
+      ]
     environment:
       DEVICE: cpu
-      WHISPER_MODEL_SIZE: small
+      WHISPER_MODEL_SIZE: base
+      OMP_NUM_THREADS: "2"
+      MKL_NUM_THREADS: "2"
+      OPENBLAS_NUM_THREADS: "2"
+    cpus: 2.0
     deploy: !reset null
 
   live:
@@ -32,5 +69,10 @@ services:
     environment:
       DEVICE: cpu
       VIDEO_DETECT_MAX_WIDTH: "640"
-      WHISPER_MODEL_SIZE: small
+      VIDEO_FACE_DETECT_INTERVAL: "3"
+      VIDEO_TEXT_DETECT_INTERVAL: "10"
+      WHISPER_MODEL_SIZE: base
+      OMP_NUM_THREADS: "2"
+      MKL_NUM_THREADS: "2"
+    cpus: 2.0
     deploy: !reset null
