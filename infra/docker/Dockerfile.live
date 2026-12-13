@@ -56,10 +56,10 @@ COPY workers/video/requirements.txt /app/workers/video/requirements.txt
 COPY workers/audio/requirements.txt /app/workers/audio/requirements.txt
 COPY live/requirements.txt /app/live/requirements.txt
 
-RUN pip install /app/shared && \
-    pip install -r /app/workers/video/requirements.txt && \
-    pip install -r /app/workers/audio/requirements.txt && \
-    pip install -r /app/live/requirements.txt
+RUN pip install /app/shared \
+    -r /app/workers/video/requirements.txt \
+    -r /app/workers/audio/requirements.txt \
+    -r /app/live/requirements.txt
 
 COPY --chown=rwuser:rwgroup workers/video/ /app/workers/video/
 COPY --chown=rwuser:rwgroup workers/audio/ /app/workers/audio/
