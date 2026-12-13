@@ -369,9 +369,15 @@ def test_task_impl_encrypted_storage_and_ephemeral_cleanup(tmp_path: Path, monke
     assert [p.name for p in (storage_root / "work").iterdir()] == [task_id]
 
 
-def test_process_file_video_format_does_not_pin_progress_at_95(tmp_path: Path, monkeypatch) -> None:
+def test_process_file_video_format_does_not_pin_progress_at_95(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """For video tasks, audio_worker must not jump progress_pct to 95% while video_worker runs."""
+    pytest.importorskip("sqlalchemy")
+    pytest.importorskip("cryptography")
+
+    from sqlalchemy import create_engine, text
+    from shared.crypto import encrypt_stream_to_file, generate_dek, generate_nonce
     from audio_worker import tasks as audio_tasks
+    from audio_worker.tasks import process_file_impl
 
     db_path = tmp_path / "audio_video_progress.db"
     engine = create_engine(f"sqlite:///{db_path}", future=True)
