@@ -140,9 +140,17 @@ def run_process_file(
                         writer.write(frame)
                     frames_count += 1
                     pct = 5 + int(85 * min(1.0, frames_count / total_est))
-                    if pct >= last_pct + 10:
+                    if pct >= last_pct + 2:
                         update_task_progress(eng, task_id, progress_pct=min(90, pct))
                         last_pct = pct
+                    if frames_count % 50 == 0:
+                        logger.info(
+                            "Postęp wideo zadania %s: %d/%d klatek (%d%%)",
+                            task_id,
+                            frames_count,
+                            total_est,
+                            min(90, pct),
+                        )
 
         tracks_data = pipeline.export_tracks() if pipeline is not None else []
         save_auto_tracks(eng, task_id, tracks_data)

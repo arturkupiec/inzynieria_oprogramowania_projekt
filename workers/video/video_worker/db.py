@@ -234,7 +234,11 @@ def update_task_progress(
     tid = _as_uuid(task_id)
     vals: dict[str, Any] = {}
     if progress_pct is not None:
-        vals["progress_pct"] = max(0, min(100, int(progress_pct)))
+        clamped = max(0, min(100, int(progress_pct)))
+        vals["progress_pct"] = sa.case(
+            (tasks_table.c.progress_pct < clamped, clamped),
+            else_=tasks_table.c.progress_pct,
+        )
     if status is not None:
         vals["status"] = status
     if error_message is not None:

@@ -6,8 +6,8 @@ logDestinations: [stdout]
 
 # Wyłącznie protokół RTSP (minimalizacja powierzchni ataku)
 rtsp: yes
-rtspTransports: [tcp, udp]
-rtspEncryption: "no"
+protocols: [tcp, udp]
+encryption: "no"
 rtspAddress: :8554
 rtpAddress: :8000
 rtcpAddress: :8001

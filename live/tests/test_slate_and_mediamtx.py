@@ -50,7 +50,7 @@ def test_mediamtx_yaml_config_rtsp_8554_and_no_disk_recording() -> None:
 
     assert cfg["rtsp"] is True
     assert cfg["rtspAddress"] == ":8554"
-    transports = set(cfg["rtspTransports"])
+    transports = set(cfg["protocols"])
     assert {"tcp", "udp"}.issubset(transports)
 
     # NF-11: no unencrypted recording to disk anywhere in MediaMTX config

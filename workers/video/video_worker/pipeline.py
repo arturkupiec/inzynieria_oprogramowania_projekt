@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass, field
 from typing import Any, Sequence
 
+import cv2
 import numpy as np
 
 from video_worker.detectors.embeddings import FaceEmbedder, is_reporter_match, max_cosine_similarity
@@ -76,6 +78,7 @@ class VideoAnonymizerPipeline:
         hold_seconds: float = MASK_HOLD_SECONDS,
         text_detect_interval: int = 3,
         device: str | None = None,
+        detect_max_width: int | None = None,
         face_detector: Any | None = None,
         face_embedder: Any | None = None,
         text_plate_detector: Any | None = None,
@@ -103,6 +106,13 @@ class VideoAnonymizerPipeline:
         self.max_lost_frames = hold_frames(self.fps, self.hold_seconds)
         self.text_detect_interval = max(1, int(text_detect_interval))
         self.device = device
+        if detect_max_width is not None:
+            self.detect_max_width = max(0, int(detect_max_width))
+        else:
+            try:
+                self.detect_max_width = max(0, int(os.getenv("VIDEO_DETECT_MAX_WIDTH", "0") or "0"))
+            except ValueError:
+                self.detect_max_width = 0
         self.rng = rng if rng is not None else np.random.default_rng()
 
         self.reporter_embeddings: list[np.ndarray] = [
@@ -243,11 +253,30 @@ class VideoAnonymizerPipeline:
         out_frame = frame_bgr.copy()
         frame_boxes: list[MaskBox] = []
 
+        # Optional downscaled copy strictly for faster CPU inference (PDF Section 12);
+        # coordinates are scaled back to full resolution before tracking & masking.
+        det_frame = frame_bgr
+        scale_x = 1.0
+        scale_y = 1.0
+        if self.detect_max_width > 0 and fw > self.detect_max_width:
+            det_w = self.detect_max_width
+            det_h = max(16, int(round(fh * (det_w / float(fw)))))
+            det_frame = cv2.resize(frame_bgr, (det_w, det_h), interpolation=cv2.INTER_AREA)
+            scale_x = fw / float(det_w)
+            scale_y = fh / float(det_h)
+
         # 1. Faces (WF-10, WF-11, NF-01)
         if self.scope_face:
-            raw_faces = self.face_detector.detect(frame_bgr)
+            raw_faces = self.face_detector.detect(det_frame)
             face_dets = [
-                Detection(d.x, d.y, d.w, d.h, d.score, category="face")
+                Detection(
+                    d.x * scale_x,
+                    d.y * scale_y,
+                    d.w * scale_x,
+                    d.h * scale_y,
+                    d.score,
+                    category="face",
+                )
                 for d in raw_faces
             ]
             face_tracks = self._face_tracker.update(face_dets, frame_idx)
@@ -278,7 +307,29 @@ class VideoAnonymizerPipeline:
         if self.scope_txt:
             run_txt_det = (frame_idx % self.text_detect_interval == 0)
             if run_txt_det:
-                plate_dets, text_dets = self.text_plate_detector.detect(frame_bgr)
+                plate_dets_raw, text_dets_raw = self.text_plate_detector.detect(det_frame)
+                plate_dets = [
+                    Detection(
+                        d.x * scale_x,
+                        d.y * scale_y,
+                        d.w * scale_x,
+                        d.h * scale_y,
+                        d.score,
+                        category=d.category,
+                    )
+                    for d in plate_dets_raw
+                ]
+                text_dets = [
+                    Detection(
+                        d.x * scale_x,
+                        d.y * scale_y,
+                        d.w * scale_x,
+                        d.h * scale_y,
+                        d.score,
+                        category=d.category,
+                    )
+                    for d in text_dets_raw
+                ]
                 plate_tracks = self._plate_tracker.update(plate_dets, frame_idx)
                 text_tracks = self._text_tracker.update(text_dets, frame_idx)
             else:
