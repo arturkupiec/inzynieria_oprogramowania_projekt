@@ -1,0 +1,32 @@
+# Override do uruchamiania pełnego systemu ReportersWatch na CPU (macOS Apple Silicon / x86_64 oraz Linux bez GPU NVIDIA).
+# Użycie:
+#   docker compose -f docker-compose.yml -f docker-compose.cpu.yml up --build
+
+services:
+  backend:
+    environment:
+      DEVICE: cpu
+
+  worker-video:
+    build:
+      args:
+        BASE_IMAGE: python:3.12-slim-bookworm
+    environment:
+      DEVICE: cpu
+    deploy: !reset null
+
+  worker-audio:
+    build:
+      args:
+        BASE_IMAGE: python:3.12-slim-bookworm
+    environment:
+      DEVICE: cpu
+    deploy: !reset null
+
+  live:
+    build:
+      args:
+        BASE_IMAGE: python:3.12-slim-bookworm
+    environment:
+      DEVICE: cpu
+    deploy: !reset null

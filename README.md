@@ -118,13 +118,38 @@ Wszystkie komponenty i modele działają wyłącznie lokalnie na infrastrukturze
 
 ---
 
-## Wymagania środowiskowe i uruchomienie (docelowe)
+## Struktura katalogów
 
-### Środowisko referencyjne
+```text
+.
+├── backend/                 # API FastAPI, SQLAlchemy 2.0, migracje Alembic, Celery Beat (retencja), auth 2FA, RBAC, kryptografia
+├── workers/
+│   ├── video/               # Worker wideo Celery: detekcja twarzy/tablic/tekstu, embeddingi reportera, ByteTrack, pikselizacja z szumem, NVDEC/NVENC + CPU
+│   └── audio/               # Worker audio Celery: ASR PL/EN (faster-whisper), PII (Presidio + spaCy + reguły), 1 kHz beep, diaryzacja, modulacja pyworld
+├── live/                    # Moduł transmisji na żywo RTSP: MediaMTX, kontroler FastAPI, bufor 10 s, dwuprocesowy fail-safe (plansza zastępcza + cisza)
+├── frontend/                # Aplikacja SPA (TypeScript + React 18 + React Aria) w języku polskim, zgodna z WCAG 2.1 AA
+├── shared/                  # Wspólne enumy domenowe, konfiguracja DEVICE (cuda/cpu), szyfrowanie strumieniowe AES-256-GCM + Argon2id, katalog roboczy
+├── infra/                   # Reverse proxy Caddy (TLS 1.2+), konfiguracje Nginx oraz obrazy Dockerfile dla wszystkich usług
+├── docs/contracts/          # Kontrakty architektoniczne: schema.sql, openapi.yaml, celery_tasks.md, storage_layout.md
+├── tests/                   # Generator syntetycznych próbek (fixtures/) oraz testy akceptacyjne T-01..T-20 (backend, workers, live, e2e Playwright + axe-core)
+├── docker-compose.yml       # Stos produkcyjny (Linux + NVIDIA GPU)
+├── docker-compose.cpu.yml   # Nadpisanie trybu CPU (DEVICE=cpu — macOS / środowiska bez GPU)
+├── LICENSES.md              # Rejestr bibliotek, obrazów bazowych i modeli ML z licencjami dopuszczającymi użycie komercyjne (NF-21)
+└── .env.example             # Szablon zmiennych środowiskowych i kont startowych
+```
+
+---
+
+## Wymagania środowiskowe i uruchomienie
+
+### Środowisko referencyjne (produkcja)
 - Serwer Linux z kartą GPU NVIDIA (min. `24 GB` VRAM)
 - Docker + Docker Compose oraz NVIDIA Container Toolkit
 
-### Pobranie repozytorium i docelowe uruchomienie
+### Środowisko deweloperskie / CPU (macOS / Linux bez GPU)
+- Docker Desktop / Docker Engine z Docker Compose v2 (lub lokalne Python `3.12` + Node.js `20+` + `ffmpeg`)
+
+### Konfiguracja i uruchomienie w kontenerach
 
 1. Sklonuj repozytorium i przełącz się na gałąź roboczą `dev`:
    ```bash
@@ -132,9 +157,57 @@ Wszystkie komponenty i modele działają wyłącznie lokalnie na infrastrukturze
    cd inzynieria_oprogramowania_projekt
    git checkout dev
    ```
-2. Po dodaniu modułów aplikacji oraz konfiguracji `docker-compose.yml` uruchomienie całego systemu będzie odbywać się poleceniem:
+2. Przygotuj plik `.env` na bazie `.env.example` i ustaw własne tajne klucze (`SERVER_MASTER_KEY`, `RESTORER_KEY_PASSWORD`, hasła bazy i kont startowych):
    ```bash
-   docker compose up
+   cp .env.example .env
    ```
+3. **Uruchomienie z GPU NVIDIA (`DEVICE=cuda`):**
+   ```bash
+   docker compose up -d --build
+   ```
+4. **Uruchomienie w trybie CPU / macOS (`DEVICE=cpu`):**
+   ```bash
+   docker compose -f docker-compose.yml -f docker-compose.cpu.yml up -d --build
+   ```
+5. Po uruchomieniu interfejs webowy dostępny jest pod adresem `https://localhost` (Caddy TLS 1.2+, certyfikat wewnętrzny lub własny w `/etc/caddy/certs/`), a serwer RTSP MediaMTX na porcie `8554`.
 
-> **Kolejność prac:** w pierwszej kolejności realizowane są wymagania o priorytecie **M (Must)** dla przetwarzania plików, następnie obsługa transmisji na żywo RTSP, a przy zapasie czasu wymagania o priorytetach **S** i **C**.
+### Konta startowe (konfigurowalne w `.env`)
+Przy pierwszym starcie `backend/app/seed.py` tworzy domyślne konta (jeśli tabela `users` jest pusta):
+- **Administrator:** `admin` / `Admin!ChangeMe2026` (sekret TOTP: `JBSWY3DPEHPK3PXP`)
+- **Redaktor:** `redaktor` / `Redaktor!ChangeMe2026` (sekret TOTP: `KRSXG5CTMVRXEZLU`)
+- **Uprawniony do odtworzenia:** `uprawniony` / `Uprawniony!ChangeMe2026` (sekret TOTP: `MFRGGZDFMZTWQ2LK`)
+
+---
+
+## Uruchamianie testów
+
+### Testy jednostkowe modułów (Python 3.12 + `pytest`)
+```bash
+PYTHONPATH=.:backend pytest backend/tests/ -v
+PYTHONPATH=.:workers/video pytest workers/video/tests/ -v
+PYTHONPATH=.:workers/audio pytest workers/audio/tests/ -v
+PYTHONPATH=.:live:workers/video:workers/audio pytest live/tests/ -v
+```
+
+### Zestaw testów akceptacyjnych (`T-01..T-20`)
+```bash
+PYTHONPATH=.:backend:workers/video:workers/audio:live pytest tests/backend/ tests/workers/ tests/live/ -v
+```
+
+### Testy frontendu, dostępności (`vitest-axe` / WCAG 2.1 AA) i budowanie SPA
+```bash
+cd frontend
+npm ci
+npm test
+npm run build
+```
+
+### Testy E2E (Playwright + `@axe-core/playwright`, scenariusz `T-18`)
+```bash
+cd tests/e2e
+npm ci
+npx playwright install chromium
+E2E_BASE_URL=https://localhost npx playwright test
+```
+
+> **Kolejność prac:** w pierwszej kolejności zrealizowano wymagania o priorytecie **M (Must)** dla przetwarzania plików, następnie obsługę transmisji na żywo RTSP, a także wymagania o priorytecie **S** (spójne pseudonimy `Osoba 1`, `Osoba 2`… oraz statystyki globalne z eksportem do CSV).

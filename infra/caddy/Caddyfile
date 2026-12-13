@@ -1,0 +1,65 @@
+{
+	# Wyłączenie panelu administracyjnego i praca wyłącznie on-premise (NF-12, NF-13)
+	admin off
+}
+
+http://{$APP_DOMAIN:localhost} {
+	redir https://{host}{uri} 308
+}
+
+https://{$APP_DOMAIN:localhost} {
+	# Domyślnie: wewnętrzne CA Caddy (`tls internal`) z wymuszonym TLS 1.2+.
+	# Opcja własnego certyfikatu (np. wewnętrzne PKI klienta): zamontuj certyfikat i klucz
+	# do /etc/caddy/certs/ i zastąp poniższy blok przez:
+	#   tls /etc/caddy/certs/tls.crt /etc/caddy/certs/tls.key {
+	#       protocols tls1.2 tls1.3
+	#   }
+	tls internal {
+		protocols tls1.2 tls1.3
+	}
+
+	# Obsługa dużych plików wideo (do 30 minut w rozdzielczości 4K)
+	request_body {
+		max_size 20GB
+	}
+
+	# Nagłówki bezpieczeństwa HTTP (NF-12 / OWASP ZAP)
+	header {
+		Strict-Transport-Security "max-age=63072000; includeSubDomains; preload"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "no-referrer"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; font-src 'self' data:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+		-Server
+	}
+
+	encode zstd gzip
+
+	# Proxy REST API -> backend:8000
+	handle /api/* {
+		reverse_proxy backend:8000 {
+			header_up X-Real-IP {remote_host}
+			header_up X-Forwarded-Proto {scheme}
+			transport http {
+				read_timeout 3600s
+				write_timeout 3600s
+			}
+		}
+	}
+
+	handle /api {
+		reverse_proxy backend:8000 {
+			header_up X-Real-IP {remote_host}
+			header_up X-Forwarded-Proto {scheme}
+		}
+	}
+
+	# Proxy aplikacji webowej SPA -> frontend:80
+	handle {
+		reverse_proxy frontend:80 {
+			header_up X-Real-IP {remote_host}
+			header_up X-Forwarded-Proto {scheme}
+		}
+	}
+}

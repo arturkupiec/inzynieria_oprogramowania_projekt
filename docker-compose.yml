@@ -1,0 +1,256 @@
+name: reporterswatch
+
+x-common-env: &common-env
+  POSTGRES_USER: ${POSTGRES_USER:-rw}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-rw_secret_change_me}
+  POSTGRES_DB: ${POSTGRES_DB:-reporterswatch}
+  DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://rw:rw_secret_change_me@postgres:5432/reporterswatch}
+  REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+  CELERY_BROKER_URL: ${CELERY_BROKER_URL:-redis://redis:6379/0}
+  CELERY_RESULT_BACKEND: ${CELERY_RESULT_BACKEND:-redis://redis:6379/1}
+  STORAGE_ROOT: /data/storage
+  SERVER_MASTER_KEY: ${SERVER_MASTER_KEY:-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=}
+  RESTORER_KEY_PASSWORD: ${RESTORER_KEY_PASSWORD:-change_me_restorer_key_password}
+  COOKIE_SECURE: ${COOKIE_SECURE:-true}
+  SESSION_IDLE_TIMEOUT_S: ${SESSION_IDLE_TIMEOUT_S:-1800}
+  MAX_LOGIN_ATTEMPTS: ${MAX_LOGIN_ATTEMPTS:-5}
+  LOCKOUT_DURATION_S: ${LOCKOUT_DURATION_S:-900}
+  LIVE_SERVICE_URL: ${LIVE_SERVICE_URL:-http://live:8080}
+  RTSP_PUBLIC_BASE: ${RTSP_PUBLIC_BASE:-rtsp://localhost:8554}
+  MEDIAMTX_RTSP_URL: ${MEDIAMTX_RTSP_URL:-rtsp://mediamtx:8554}
+  LIVE_BUFFER_SECONDS: ${LIVE_BUFFER_SECONDS:-10}
+  LIVE_MAX_LATENCY_SECONDS: ${LIVE_MAX_LATENCY_SECONDS:-15}
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-rw}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-rw_secret_change_me}
+      POSTGRES_DB: ${POSTGRES_DB:-reporterswatch}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - rw_net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-rw} -d ${POSTGRES_DB:-reporterswatch}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7.2-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--save", "60", "1"]
+    volumes:
+      - redis_data:/data
+    networks:
+      - rw_net
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  mediamtx:
+    image: bluenviron/mediamtx:1.9.3
+    restart: unless-stopped
+    ports:
+      - "8554:8554"
+      - "8554:8554/udp"
+    volumes:
+      - ./live/mediamtx.yml:/mediamtx.yml:ro
+    networks:
+      - rw_net
+
+  backend:
+    build:
+      context: .
+      dockerfile: infra/docker/Dockerfile.backend
+    restart: unless-stopped
+    environment:
+      <<: *common-env
+      DEVICE: ${DEVICE:-cuda}
+      BOOTSTRAP_ADMIN_LOGIN: ${BOOTSTRAP_ADMIN_LOGIN:-admin}
+      BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-Admin!ChangeMe2026}
+      BOOTSTRAP_ADMIN_TOTP_SECRET: ${BOOTSTRAP_ADMIN_TOTP_SECRET:-JBSWY3DPEHPK3PXP}
+      BOOTSTRAP_EDITOR_LOGIN: ${BOOTSTRAP_EDITOR_LOGIN:-redaktor}
+      BOOTSTRAP_EDITOR_PASSWORD: ${BOOTSTRAP_EDITOR_PASSWORD:-Redaktor!ChangeMe2026}
+      BOOTSTRAP_EDITOR_TOTP_SECRET: ${BOOTSTRAP_EDITOR_TOTP_SECRET:-KRSXG5CTMVRXEZLU}
+      BOOTSTRAP_RESTORER_LOGIN: ${BOOTSTRAP_RESTORER_LOGIN:-uprawniony}
+      BOOTSTRAP_RESTORER_PASSWORD: ${BOOTSTRAP_RESTORER_PASSWORD:-Uprawniony!ChangeMe2026}
+      BOOTSTRAP_RESTORER_TOTP_SECRET: ${BOOTSTRAP_RESTORER_TOTP_SECRET:-MFRGGZDFMZTWQ2LK}
+    volumes:
+      - storage_data:/data/storage
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - rw_net
+
+  backend-beat:
+    build:
+      context: .
+      dockerfile: infra/docker/Dockerfile.backend
+    restart: unless-stopped
+    command:
+      [
+        "celery",
+        "-A",
+        "app.celery_app",
+        "worker",
+        "--beat",
+        "-Q",
+        "backend",
+        "--concurrency=2",
+        "-s",
+        "/tmp/celerybeat-schedule",
+        "-l",
+        "INFO"
+      ]
+    environment:
+      <<: *common-env
+      DEVICE: cpu
+    volumes:
+      - storage_data:/data/storage
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      backend:
+        condition: service_started
+    healthcheck:
+      disable: true
+    networks:
+      - rw_net
+
+  worker-video:
+    build:
+      context: .
+      dockerfile: infra/docker/Dockerfile.video
+      args:
+        BASE_IMAGE: nvidia/cuda:12.6.2-cudnn-runtime-ubuntu24.04
+    restart: unless-stopped
+    environment:
+      <<: *common-env
+      DEVICE: ${DEVICE:-cuda}
+      VIDEO_MODELS_DIR: /models/video
+    volumes:
+      - storage_data:/data/storage
+      - models_data:/models
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu, compute, video, utility]
+    networks:
+      - rw_net
+
+  worker-audio:
+    build:
+      context: .
+      dockerfile: infra/docker/Dockerfile.audio
+      args:
+        BASE_IMAGE: nvidia/cuda:12.6.2-cudnn-runtime-ubuntu24.04
+    restart: unless-stopped
+    environment:
+      <<: *common-env
+      DEVICE: ${DEVICE:-cuda}
+      AUDIO_MODELS_DIR: /models/audio
+    volumes:
+      - storage_data:/data/storage
+      - models_data:/models
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu, compute, utility]
+    networks:
+      - rw_net
+
+  live:
+    build:
+      context: .
+      dockerfile: infra/docker/Dockerfile.live
+      args:
+        BASE_IMAGE: nvidia/cuda:12.6.2-cudnn-runtime-ubuntu24.04
+    restart: unless-stopped
+    environment:
+      <<: *common-env
+      DEVICE: ${DEVICE:-cuda}
+      VIDEO_MODELS_DIR: /models/video
+      AUDIO_MODELS_DIR: /models/audio
+    volumes:
+      - storage_data:/data/storage
+      - models_data:/models
+    depends_on:
+      mediamtx:
+        condition: service_started
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu, compute, video, utility]
+    networks:
+      - rw_net
+
+  frontend:
+    build:
+      context: .
+      dockerfile: infra/docker/Dockerfile.frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    networks:
+      - rw_net
+
+  caddy:
+    image: caddy:2.8-alpine
+    restart: unless-stopped
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+      - "${HTTPS_PORT:-443}:443/udp"
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN:-localhost}
+    volumes:
+      - ./infra/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - backend
+      - frontend
+    networks:
+      - rw_net
+
+volumes:
+  postgres_data:
+  redis_data:
+  storage_data:
+  models_data:
+  caddy_data:
+  caddy_config:
+
+networks:
+  rw_net:
+    driver: bridge
