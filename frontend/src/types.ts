@@ -9,6 +9,7 @@ export interface Task {
   scope_face: boolean; scope_txt: boolean; scope_voice: boolean; reporter_id: string | null;
   status: TaskStatus; progress_pct: number; error_message?: string | null; rtsp_output_url?: string | null;
   retention_s?: number; original_deleted: boolean; created_at: number; finished_at?: number | null;
+  delete_at?: number | null; has_result?: boolean;
   width?: number | null; height?: number | null; fps?: number | null;
 }
 export type Category = 'face' | 'plate' | 'text';
@@ -20,7 +21,7 @@ export interface SpeechSegment {
   id: string; speaker: string; start_ms: number; end_ms: number; text: string;
   pii_type: string | null; action: 'keep' | 'beep'; source?: 'auto' | 'manual'; is_reporter?: boolean;
 }
-export interface Review { task: Task; tracks: Track[]; speech_segments: SpeechSegment[]; preview_url?: string }
+export interface Review { task: Task; tracks: Track[]; speech_segments: SpeechSegment[]; preview_url?: string; preview_version?: number }
 export interface Corrections {
   disabled_track_ids?: string[]; enabled_track_ids?: string[];
   manual_tracks?: { category: Category; frame: number; x: number; y: number; w: number; h: number }[];

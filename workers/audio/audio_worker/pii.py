@@ -104,6 +104,201 @@ _SPOKEN_DIGITS = {
     "five": "5", "six": "6", "seven": "7", "eight": "8", "nine": "9",
 }
 
+# Full Polish & English spoken number words (units, teens, tens, hundreds, thousands)
+# used to normalize ASR transcripts while preserving original character spans.
+_SPOKEN_UNITS: dict[str, int] = {
+    "zero": 0, "zerem": 0, "oh": 0,
+    "jeden": 1, "jednego": 1, "jednym": 1, "pierwszy": 1, "pierwszego": 1, "one": 1, "first": 1,
+    "dwa": 2, "dwie": 2, "dwóch": 2, "dwoch": 2, "drugi": 2, "drugiego": 2, "two": 2, "second": 2,
+    "trzy": 3, "trzech": 3, "trzeci": 3, "trzeciego": 3, "three": 3, "third": 3,
+    "cztery": 4, "czterech": 4, "czwarty": 4, "czwartego": 4, "four": 4, "fourth": 4,
+    "pięć": 5, "piec": 5, "pięciu": 5, "pieciu": 5, "piąty": 5, "piątego": 5, "five": 5, "fifth": 5,
+    "sześć": 6, "szesc": 6, "sześciu": 6, "szesciu": 6, "szósty": 6, "szóstego": 6, "six": 6, "sixth": 6,
+    "siedem": 7, "siedmiu": 7, "siódmy": 7, "siódmego": 7, "seven": 7, "seventh": 7,
+    "osiem": 8, "ośmiu": 8, "osmiu": 8, "ósmy": 8, "ósmego": 8, "eight": 8, "eighth": 8,
+    "dziewięć": 9, "dziewiec": 9, "dziewięciu": 9, "dziewieciu": 9, "dziewiąty": 9, "dziewiątego": 9, "nine": 9, "ninth": 9,
+}
+
+_SPOKEN_TEENS: dict[str, int] = {
+    "dziesięć": 10, "dziesiec": 10, "dziesięciu": 10, "dziesiąty": 10, "dziesiątego": 10, "ten": 10,
+    "jedenaście": 11, "jedenascie": 11, "jedenastu": 11, "jedenasty": 11, "jedenastego": 11, "eleven": 11,
+    "dwanaście": 12, "dwanascie": 12, "dwunastu": 12, "dwunasty": 12, "dwunastego": 12, "twelve": 12,
+    "trzynaście": 13, "trzynascie": 13, "trzynastu": 13, "trzynasty": 13, "trzynastego": 13, "thirteen": 13,
+    "czternaście": 14, "czternascie": 14, "czternastu": 14, "czternasty": 14, "czternastego": 14, "fourteen": 14,
+    "piętnaście": 15, "pietnascie": 15, "piętnastu": 15, "piętnasty": 15, "piętnastego": 15, "fifteen": 15,
+    "szesnaście": 16, "szesnascie": 16, "szesnastu": 16, "szesnasty": 16, "szesnastego": 16, "sixteen": 16,
+    "siedemnaście": 17, "siedemnascie": 17, "siedemnastu": 17, "siedemnasty": 17, "siedemnastego": 17, "seventeen": 17,
+    "osiemnaście": 18, "osiemnascie": 18, "osiemnastu": 18, "osiemnasty": 18, "osiemnastego": 18, "eighteen": 18,
+    "dziewiętnaście": 19, "dziewietnascie": 19, "dziewiętnastu": 19, "dziewiętnasty": 19, "dziewiętnastego": 19, "nineteen": 19,
+}
+
+_SPOKEN_TENS: dict[str, int] = {
+    "dwadzieścia": 20, "dwadziescia": 20, "dwudziestu": 20, "dwudziesty": 20, "dwudziestego": 20, "twenty": 20,
+    "trzydzieści": 30, "trzydziesci": 30, "trzydziestu": 30, "trzydziesty": 30, "trzydziestego": 30, "thirty": 30,
+    "czterdzieści": 40, "czterdziesci": 40, "czterdziestu": 40, "czterdziesty": 40, "czterdziestego": 40, "forty": 40,
+    "pięćdziesiąt": 50, "piecdziesiat": 50, "pięćdziesięciu": 50, "pięćdziesiąty": 50, "pięćdziesiątego": 50, "fifty": 50,
+    "sześćdziesiąt": 60, "szescdziesiat": 60, "sześćdziesięciu": 60, "sześćdziesiąty": 60, "sześćdziesiątego": 60, "sixty": 60,
+    "siedemdziesiąt": 70, "siedemdziesiat": 70, "siedemdziesięciu": 70, "siedemdziesiąty": 70, "siedemdziesiątego": 70, "seventy": 70,
+    "osiemdziesiąt": 80, "osiemdziesiat": 80, "osiemdziesięciu": 80, "osiemdziesiąty": 80, "osiemdziesiątego": 80, "eighty": 80,
+    "dziewięćdziesiąt": 90, "dziewiecdziesiat": 90, "dziewięćdziesięciu": 90, "dziewięćdziesiąty": 90, "dziewięćdziesiątego": 90, "ninety": 90,
+}
+
+_SPOKEN_HUNDREDS: dict[str, int] = {
+    "sto": 100, "stu": 100, "setny": 100, "setnego": 100,
+    "dwieście": 200, "dwiescie": 200, "dwustu": 200,
+    "trzysta": 300, "trzystu": 300,
+    "czterysta": 400, "czterystu": 400,
+    "pięćset": 500, "piecset": 500, "pięciuset": 500,
+    "sześćset": 600, "szescset": 600, "sześciuset": 600,
+    "siedemset": 700, "siedmiuset": 700,
+    "osiemset": 800, "ośmiuset": 800, "osmiuset": 800,
+    "dziewięćset": 900, "dziewiecset": 900, "dziewięciuset": 900,
+}
+
+_SPOKEN_THOUSANDS = {"tysiąc": 1000, "tysiac": 1000, "tysiące": 1000, "tysiace": 1000, "tysięcy": 1000, "tysiecy": 1000, "thousand": 1000}
+
+# Phonetic Polish letter names used when dictating license plates (only in plate context)
+_PHONETIC_PLATE_LETTERS: dict[str, str] = {
+    "a": "A", "be": "B", "ce": "C", "de": "D", "e": "E", "ef": "F",
+    "gie": "G", "ha": "H", "i": "I", "jot": "J", "ka": "K", "el": "L",
+    "em": "M", "en": "N", "o": "O", "pe": "P", "ku": "Q", "er": "R",
+    "es": "S", "te": "T", "u": "U", "fał": "V", "wu": "W", "iks": "X",
+    "igrek": "Y", "zet": "Z",
+}
+
+_NORM_TOKEN_RE = re.compile(r"[a-zA-ZąćęłńóśźżĄĆĘŁŃÓŚŹŻ]+|\d+|[^\w\s]|\s+")
+
+
+def _classify_number_word(tok: str) -> tuple[str, int] | None:
+    if tok in _SPOKEN_UNITS:
+        return ("unit", _SPOKEN_UNITS[tok])
+    if tok in _SPOKEN_TEENS:
+        return ("teen", _SPOKEN_TEENS[tok])
+    if tok in _SPOKEN_TENS:
+        return ("ten", _SPOKEN_TENS[tok])
+    if tok in _SPOKEN_HUNDREDS:
+        return ("hundred", _SPOKEN_HUNDREDS[tok])
+    if tok in _SPOKEN_THOUSANDS:
+        return ("thousand", 1000)
+    return None
+
+
+def _normalize_spoken_numbers_with_map(text: str) -> tuple[str, list[tuple[int, int]]]:
+    """
+    Convert spoken Polish/English numbers (including tens, hundreds like 'dwieście',
+    and years like 'tysiąc dziewięćset dziewięćdziesiąt') into digit strings while
+    returning a per-character `(orig_start, orig_end)` index map back into `text`.
+    """
+    tokens = list(_NORM_TOKEN_RE.finditer(text))
+    norm_chars: list[str] = []
+    char_map: list[tuple[int, int]] = []
+
+    def _emit(piece: str, o_start: int, o_end: int) -> None:
+        for ch in piece:
+            norm_chars.append(ch)
+            char_map.append((o_start, o_end))
+
+    acc_val: int | None = None
+    acc_stage = 0  # 4=thousand, 3=hundred, 2=ten, 1=unit/teen
+    acc_start = 0
+    acc_end = 0
+    pending_ws: tuple[str, int, int] | None = None
+
+    def _flush_acc() -> None:
+        nonlocal acc_val, acc_stage
+        if acc_val is not None:
+            _emit(str(acc_val), acc_start, acc_end)
+            acc_val = None
+            acc_stage = 0
+
+    def _flush_ws() -> None:
+        nonlocal pending_ws
+        if pending_ws is not None:
+            _emit(pending_ws[0], pending_ws[1], pending_ws[2])
+            pending_ws = None
+
+    for idx, m in enumerate(tokens):
+        tok_raw = m.group(0)
+        t_start, t_end = m.start(), m.end()
+
+        if tok_raw.isspace():
+            if acc_val is not None:
+                pending_ws = (tok_raw, t_start, t_end)
+            else:
+                _emit(tok_raw, t_start, t_end)
+            continue
+
+        low = tok_raw.lower()
+
+        # Handle "plus" immediately preceding a spoken/digit number (e.g. "+48")
+        if low == "plus" and idx + 1 < len(tokens):
+            next_idx = idx + 1
+            while next_idx < len(tokens) and tokens[next_idx].group(0).isspace():
+                next_idx += 1
+            if next_idx < len(tokens):
+                nxt = tokens[next_idx].group(0)
+                if nxt.isdigit() or _classify_number_word(nxt.lower()) is not None:
+                    _flush_acc()
+                    _flush_ws()
+                    _emit("+", t_start, t_end)
+                    continue
+
+        # Handle English "hundred" after a unit (e.g., "two hundred")
+        if low == "hundred" and acc_val is not None and 1 <= acc_val <= 9 and acc_stage <= 1:
+            acc_val = acc_val * 100
+            acc_stage = 3
+            acc_end = t_end
+            pending_ws = None
+            continue
+
+        num_info = _classify_number_word(low)
+        if num_info is not None:
+            kind, val = num_info
+            if kind == "unit" and val == 0:
+                _flush_acc()
+                _flush_ws()
+                _emit("0", t_start, t_end)
+                continue
+
+            if kind == "thousand":
+                if acc_val is not None and 1 <= acc_val <= 9 and acc_stage == 1:
+                    acc_val = acc_val * 1000
+                elif acc_val is None:
+                    acc_val = 1000
+                else:
+                    _flush_acc()
+                    _flush_ws()
+                    acc_val = 1000
+                    acc_start = t_start
+                acc_stage = 4
+                acc_end = t_end
+                pending_ws = None
+                continue
+
+            stage = {"hundred": 3, "ten": 2, "teen": 1, "unit": 1}[kind]
+            if acc_val is not None and acc_stage > stage and not (acc_stage == 2 and kind == "teen"):
+                acc_val += val
+                acc_stage = stage
+                acc_end = t_end
+                pending_ws = None
+            else:
+                _flush_acc()
+                _flush_ws()
+                acc_val = val
+                acc_stage = stage
+                acc_start = t_start
+                acc_end = t_end
+            continue
+
+        # Non-number token
+        _flush_acc()
+        _flush_ws()
+        _emit(tok_raw, t_start, t_end)
+
+    _flush_acc()
+    _flush_ws()
+    return "".join(norm_chars), char_map
+
 
 def validate_pesel(candidate: str) -> bool:
     """
@@ -218,14 +413,21 @@ _SPOKEN_EMAIL_RE = re.compile(
     re.IGNORECASE,
 )
 
-# Phone numbers (PL & international)
+# Phone numbers (PL & international, including spoken-normalized digit sequences)
 _PHONE_RE = re.compile(
     r"(?<!\d)(?:"
-    r"(?:\+|00)\d{1,3}[\s\-]?(?:\(?\d{2,3}\)?[\s\-]?){2,4}\d{2,4}"
+    r"(?:\+|00)\s?\d{1,3}[\s\-]?(?:\(?\d{1,3}\)?[\s\-]?){2,6}\d{1,4}"
     r"|\(?\d{2}\)?[\s\-]\d{3}[\s\-]\d{2}[\s\-]\d{2}"
-    r"|[4-9]\d{2}[\s\-]\d{3}[\s\-]\d{3}"
-    r"|[4-9]\d{8}"
+    r"|[4-9](?:[\s\-]?\d){8}"
     r")(?!\d)"
+)
+_PHONE_CONTEXT_RE = re.compile(
+    r"(?:telefon(?:u|em|iczny|y)?|numer(?:em)?\s+telefonu|nr\.?\s*tel(?:efonu)?|tel\.?|"
+    r"kom[óo]rk(?:a|owy|i|ę)?|stacjonarn(?:y|ego)|zadzwo[ńn]|dzwo[ńn](?:i[ćc])?|"
+    r"kontakt(?:owy)?|phone(?:\s+number)?|mobile|cell(?:\s+phone)?|call(?:\s+me)?)"
+    r"(?:\s+(?:to|jest|pod|pod\s+numer(?:em)?|na|nr|is|at))?[\s:,\-]{1,10}"
+    r"((?:\+|00)?\s?\(?\d{1,4}\)?(?:[\s\-\.]?\d){6,14})\b",
+    re.IGNORECASE,
 )
 
 # Document numbers: Polish ID card (3 letters + 6 digits), Passport (2 letters + 7 digits), contextual
@@ -239,14 +441,22 @@ _DOC_CONTEXT_RE = re.compile(
     re.IGNORECASE,
 )
 
-# License plates (PL & EU)
+# License plates (PL & EU, including spoken/spaced forms)
 _PL_PLATE_RE = re.compile(
-    rf"\b([{_PL_PLATE_FIRST_LETTERS}][A-Z]{{1,2}})[\s\-]([A-Z0-9]{{4,5}})\b"
+    rf"\b([{_PL_PLATE_FIRST_LETTERS}][A-Z]{{1,2}})[\s\-]((?:[A-Z0-9][\s\-]?){{3,4}}[A-Z0-9])\b"
 )
 _PLATE_CONTEXT_RE = re.compile(
-    r"(?:tablic[aeąy]|rejestracj[aęi]|numer\s+rejestracyjny|samoch[oó]d|auto|pojazd|"
+    r"(?:tablic[aeąy]|rejestracj[aęi]|(?:numer|nr\.?)\s+rejestracyjn[yae]|blach[ay]|samoch[oó]d|auto|pojazd|"
     r"license\s+plate|number\s+plate|registration(?:\s+number)?)"
-    r"[\s:,tojes\-]{1,20}([A-Z]{1,3}[\s\-]?[A-Z0-9]{2,5}(?:[\s\-]?[A-Z0-9]{1,4})?)\b",
+    r"(?:\s+(?:to|jest|ma|o|numer|nr|is))?[\s:,\-]{1,20}"
+    r"([A-Z]{1,3}[\s\-]?[A-Z0-9]{2,5}(?:[\s\-]?[A-Z0-9]{1,4})?)\b",
+    re.IGNORECASE,
+)
+_SPOKEN_PLATE_TRIGGER_RE = re.compile(
+    r"\b(?:tablic[aeąy](?:\s+rejestracyjn[aeąy])?|rejestracj[aęi]|"
+    r"(?:numer|nr\.?)\s+rejestracyjn[yae]|blach[ay]|samoch[oó]d|auto|pojazd|"
+    r"license\s+plate|number\s+plate|registration(?:\s+number)?)"
+    r"(?:\s+(?:to|jest|ma|o|numer|nr|is))?[\s:,\-]+",
     re.IGNORECASE,
 )
 
@@ -275,23 +485,27 @@ _RESIDENCE_CONTEXT_RE = re.compile(
 
 # Birth dates (requires birth context to avoid false positives on generic dates)
 _PL_MONTHS = (
-    r"stycznia|lutego|marca|kwietnia|maja|czerwca|lipca|sierpnia|"
-    r"września|wrzesnia|października|pazdziernika|listopada|grudnia"
+    r"stycznia|styczeń|styczen|lutego|luty|marca|marzec|kwietnia|kwiecień|kwiecien|"
+    r"maja|maj|czerwca|czerwiec|lipca|lipiec|sierpnia|sierpień|sierpien|"
+    r"września|wrzesnia|wrzesień|wrzesien|października|pazdziernika|październik|pazdziernik|"
+    r"listopada|listopad|grudnia|grudzień|grudzien"
 )
 _EN_MONTHS = (
     r"january|february|march|april|may|june|july|august|september|october|november|december|"
     r"jan\.?|feb\.?|mar\.?|apr\.?|jun\.?|jul\.?|aug\.?|sep\.?|sept\.?|oct\.?|nov\.?|dec\.?"
 )
 _DATE_VALUE_PAT = (
-    rf"(?:\d{{1,2}}[.\-/]\d{{1,2}}[.\-/](?:19|20)\d{{2}}"
-    rf"|(?:19|20)\d{{2}}[.\-/]\d{{1,2}}[.\-/]\d{{1,2}}"
-    rf"|\d{{1,2}}\s+(?:{_PL_MONTHS}|{_EN_MONTHS})\s+(?:19|20)\d{{2}}(?:\s*r\.?|\s*roku)?"
+    rf"(?:\d{{1,2}}[.\-/\s]\d{{1,2}}[.\-/\s](?:19|20)\d{{2}}"
+    rf"|(?:19|20)\d{{2}}[.\-/\s]\d{{1,2}}[.\-/\s]\d{{1,2}}"
+    rf"|\d{{1,2}}\s+(?:{_PL_MONTHS}|{_EN_MONTHS})\s+(?:(?:19|20)?\d{{2}})(?:\s*r\.?|\s*roku)?"
     rf"|(?:{_EN_MONTHS})\s+\d{{1,2}},?\s+(?:19|20)\d{{2}})"
 )
 _BIRTH_DATE_RE = re.compile(
-    r"(?:data\s+urodzenia|urodzon[ya]|urodzi[łl](?:em|am)?\s+si[ęe]|ur\.|"
-    r"date\s+of\s+birth|born(?:\s+on)?|dob|birthday)"
-    rf"(?:\s+(?:dnia|dn\.|w\s+dniu|to|jest|is|on|w|na))?[\s:,\-]{{1,8}}({_DATE_VALUE_PAT})\b",
+    r"(?:data\s+urodzenia|data\s+ur\.?|urodzon[yae]|urodzi[łl](?:em|am)?(?:\s+si[ęe])?|"
+    r"ur\.|urodziny|rok\s+urodzenia|dzie[ńn]\s+urodzenia|"
+    r"przyszed[łl](?:em)?\s+na\s+[śs]wiat|przysz[łl]am\s+na\s+[śs]wiat|"
+    r"date\s+of\s+birth|birth\s*date|born(?:\s+on)?|dob|birthday)"
+    rf"(?:\s+(?:dnia|dn\.|w\s+dniu|to|jest|mam|w\s+roku|is|on|w|na))?[\s:,\-]{{1,10}}({_DATE_VALUE_PAT})\b",
     re.IGNORECASE,
 )
 
@@ -324,7 +538,8 @@ _PII_PRIORITY: dict[PiiType, int] = {
 }
 
 _BIRTH_CONTEXT_KEYWORDS = (
-    "urodz", "ur.", "data urodzenia", "born", "date of birth", "dob", "birthday"
+    "urodz", "ur.", "data ur", "rok urodzenia", "dzień urodzenia", "na świat",
+    "data urodzenia", "born", "date of birth", "birth date", "dob", "birthday",
 )
 _ADDRESS_CONTEXT_KEYWORDS = (
     "ul.", "ulica", "ulicy", "aleja", "al.", "osiedl", "os.", "plac", "pl.",
@@ -511,6 +726,35 @@ class PiiDetector:
 
     def _detect_rule_based(self, text: str) -> list[PiiMatch]:
         matches: list[PiiMatch] = []
+        norm_text, norm_map = _normalize_spoken_numbers_with_map(text)
+
+        def _orig_span(n_start: int, n_end: int) -> tuple[int, int] | None:
+            if n_start < 0 or n_end <= n_start or n_end > len(norm_map):
+                return None
+            return norm_map[n_start][0], norm_map[n_end - 1][1]
+
+        def _add_norm_match(
+            n_start: int,
+            n_end: int,
+            raw_slice: str,
+            pii_type: PiiType,
+            score: float,
+        ) -> None:
+            lead = len(raw_slice) - len(raw_slice.lstrip())
+            trail = len(raw_slice) - len(raw_slice.rstrip())
+            span = _orig_span(n_start + lead, n_end - trail)
+            if span is None:
+                return
+            o_s, o_e = span
+            matches.append(
+                PiiMatch(
+                    pii_type=pii_type,
+                    text=text[o_s:o_e],
+                    start_char=o_s,
+                    end_char=o_e,
+                    score=score,
+                )
+            )
 
         # 1. Bank accounts (NRB 26 digits + full IBAN mod 97)
         for m in _IBAN_CANDIDATE_RE.finditer(text):
@@ -549,6 +793,9 @@ class PiiDetector:
                         score=0.99,
                     )
                 )
+        for m in _PESEL_CANDIDATE_RE.finditer(norm_text):
+            if validate_pesel(m.group(0)):
+                _add_norm_match(m.start(), m.end(), m.group(0), PiiType.PESEL, 0.96)
 
         # Spoken PESEL digits following "PESEL"
         for trig in _SPOKEN_PESEL_TRIGGER_RE.finditer(text):
@@ -653,59 +900,72 @@ class PiiDetector:
                     )
                 )
 
-        # 5. License plates (PL & EU)
-        for m in _PL_PLATE_RE.finditer(text):
-            suffix = m.group(2)
-            # Must contain at least one digit to distinguish from ordinary uppercase abbreviations
-            if any(ch.isdigit() for ch in suffix):
-                matches.append(
-                    PiiMatch(
-                        pii_type=PiiType.LICENSE_PLATE,
-                        text=m.group(0),
-                        start_char=m.start(),
-                        end_char=m.end(),
-                        score=0.88,
-                    )
-                )
-        for m in _PLATE_CONTEXT_RE.finditer(text):
+        # 5. License plates (PL & EU, including spoken/normalized forms)
+        for m in _PL_PLATE_RE.finditer(norm_text):
+            compact_suffix = re.sub(r"[\s\-]", "", m.group(2))
+            if 4 <= len(compact_suffix) <= 5 and any(ch.isdigit() for ch in compact_suffix):
+                _add_norm_match(m.start(), m.end(), m.group(0), PiiType.LICENSE_PLATE, 0.88)
+        for m in _PLATE_CONTEXT_RE.finditer(norm_text):
             val = m.group(1).strip()
             if any(ch.isdigit() for ch in val) and any(ch.isalpha() for ch in val):
-                matches.append(
-                    PiiMatch(
-                        pii_type=PiiType.LICENSE_PLATE,
-                        text=val,
-                        start_char=m.start(1),
-                        end_char=m.end(1),
-                        score=0.87,
+                _add_norm_match(m.start(1), m.end(1), m.group(1), PiiType.LICENSE_PLATE, 0.87)
+        for trig in _SPOKEN_PLATE_TRIGGER_RE.finditer(norm_text):
+            tail_start = trig.end()
+            tail = norm_text[tail_start : tail_start + 90]
+            parts: list[str] = []
+            p_start: int | None = None
+            p_end: int | None = None
+            for wm in re.finditer(r"[a-zA-ZąćęłńóśźżĄĆĘŁŃÓŚŹŻ0-9]+", tail):
+                tok = wm.group(0)
+                low = tok.lower()
+                piece: str | None = None
+                if tok.isdigit():
+                    piece = tok
+                elif low in _PHONETIC_PLATE_LETTERS:
+                    piece = _PHONETIC_PLATE_LETTERS[low]
+                elif tok.isascii() and tok.isalpha() and len(tok) <= 3:
+                    piece = tok.upper()
+                else:
+                    if parts:
+                        break
+                    continue
+
+                cand_len = sum(len(x) for x in parts) + len(piece)
+                if cand_len > 8:
+                    break
+                if p_start is None:
+                    p_start = tail_start + wm.start()
+                parts.append(piece)
+                p_end = tail_start + wm.end()
+                compact = "".join(parts)
+                if len(compact) >= 7 and re.fullmatch(r"[A-Z]{1,3}[A-Z0-9]{4,5}", compact) and any(c.isdigit() for c in compact):
+                    break
+
+            if p_start is not None and p_end is not None:
+                compact = "".join(parts)
+                if (
+                    5 <= len(compact) <= 8
+                    and compact[0].isalpha()
+                    and any(c.isdigit() for c in compact)
+                    and re.fullmatch(r"[A-Z]{1,3}[A-Z0-9]{3,6}", compact)
+                ):
+                    _add_norm_match(
+                        p_start, p_end, norm_text[p_start:p_end], PiiType.LICENSE_PLATE, 0.86
                     )
-                )
 
-        # 6. Birth dates
-        for m in _BIRTH_DATE_RE.finditer(text):
-            matches.append(
-                PiiMatch(
-                    pii_type=PiiType.BIRTH_DATE,
-                    text=m.group(1).strip(),
-                    start_char=m.start(1),
-                    end_char=m.end(1),
-                    score=0.93,
-                )
-            )
+        # 6. Birth dates (raw & spoken-number normalized)
+        for m in _BIRTH_DATE_RE.finditer(norm_text):
+            _add_norm_match(m.start(1), m.end(1), m.group(1), PiiType.BIRTH_DATE, 0.93)
 
-        # 7. Phone numbers (filtered against PESEL/NRB overlaps during merge)
-        for m in _PHONE_RE.finditer(text):
-            raw = m.group(0).strip()
-            digits_only = re.sub(r"\D", "", raw)
+        # 7. Phone numbers (raw, spoken-normalized, and context-triggered; filtered against PESEL/NRB overlaps)
+        for m in _PHONE_RE.finditer(norm_text):
+            digits_only = re.sub(r"\D", "", m.group(0))
             if 9 <= len(digits_only) <= 15:
-                matches.append(
-                    PiiMatch(
-                        pii_type=PiiType.PHONE,
-                        text=raw,
-                        start_char=m.start(),
-                        end_char=m.end(),
-                        score=0.85,
-                    )
-                )
+                _add_norm_match(m.start(), m.end(), m.group(0), PiiType.PHONE, 0.85)
+        for m in _PHONE_CONTEXT_RE.finditer(norm_text):
+            digits_only = re.sub(r"\D", "", m.group(1))
+            if 9 <= len(digits_only) <= 15:
+                _add_norm_match(m.start(1), m.end(1), m.group(1), PiiType.PHONE, 0.90)
 
         # 8. Addresses
         for m in _PL_STREET_ADDRESS_RE.finditer(text):

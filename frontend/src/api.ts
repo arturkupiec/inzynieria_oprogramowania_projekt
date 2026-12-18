@@ -82,6 +82,7 @@ export const api = {
   review: (id: string) => json<T.Review>(`/tasks/${id}/review`),
   corrections: (id: string, c: T.Corrections) => json<unknown>(`/tasks/${id}/corrections`, body('POST', c)),
   approve: (id: string) => json<unknown>(`/tasks/${id}/approve`, { method: 'POST' }),
+  newVersion: (id: string) => json<T.Task>(`/tasks/${id}/new-version`, { method: 'POST' }),
   result: (id: string) => raw(`/tasks/${id}/result`),
   previewUrl: (id: string) => `/api/tasks/${id}/preview`,
 

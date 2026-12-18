@@ -121,11 +121,13 @@ def select_video_encoder(
     codec: str,
     device: str | None = None,
     encoders: frozenset[str] | set[str] | None = None,
+    preset: str | None = None,
 ) -> tuple[str, list[str]]:
     """Select FFmpeg video encoder and quality flags (NVENC on CUDA if available, else CPU)."""
     norm = normalize_codec(codec)
     dev = (device or get_device()).strip().lower()
     avail = encoders if encoders is not None else available_ffmpeg_encoders()
+    x26x_preset = (preset or X26X_PRESET).strip() or X26X_PRESET
 
     if dev == "cuda":
         if norm == "hevc" and "hevc_nvenc" in avail:
@@ -164,7 +166,7 @@ def select_video_encoder(
             "-crf",
             str(HEVC_CRF),
             "-preset",
-            X26X_PRESET,
+            x26x_preset,
             "-tag:v",
             "hvc1",
         ]
@@ -174,7 +176,7 @@ def select_video_encoder(
         "-crf",
         str(H264_CRF),
         "-preset",
-        X26X_PRESET,
+        x26x_preset,
     ]
 
 
@@ -188,11 +190,12 @@ def build_encode_command(
     audio_path: Path | str | None = None,
     device: str | None = None,
     encoders: frozenset[str] | set[str] | None = None,
+    preset: str | None = None,
 ) -> list[str]:
     """Build the FFmpeg command to encode raw BGR24 frames from stdin into ``output_path``."""
     out = Path(output_path)
     cont = normalize_container(container or out.suffix)
-    _, enc_args = select_video_encoder(codec=codec, device=device, encoders=encoders)
+    _, enc_args = select_video_encoder(codec=codec, device=device, encoders=encoders, preset=preset)
 
     fps_str = f"{fps:.6f}".rstrip("0").rstrip(".") if fps > 0 else "25"
     cmd: list[str] = [
@@ -402,6 +405,7 @@ class VideoWriterPipe:
         container: str = "mp4",
         audio_path: Path | str | None = None,
         device: str | None = None,
+        preset: str | None = None,
     ) -> None:
         self.output_path = Path(output_path)
         self.width = int(width)
@@ -411,6 +415,7 @@ class VideoWriterPipe:
         self.container = normalize_container(container or self.output_path.suffix)
         self.audio_path = audio_path
         self.device = device or get_device()
+        self.preset = preset
 
         self._proc: subprocess.Popen[bytes] | None = None
         self._cv_writer: cv2.VideoWriter | None = None
@@ -428,6 +433,7 @@ class VideoWriterPipe:
                 container=self.container,
                 audio_path=self.audio_path,
                 device=self.device,
+                preset=self.preset,
             )
             self._proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
             return self

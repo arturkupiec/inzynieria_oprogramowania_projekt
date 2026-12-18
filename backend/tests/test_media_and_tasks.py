@@ -218,3 +218,69 @@ def test_t12_review_preview_range_corrections_approve_and_result(client, db_sess
     del_resp = client.delete(f"/api/tasks/{tid}")
     assert del_resp.status_code == 204
     assert client.get(f"/api/tasks/{tid}").status_code == 404
+
+
+def test_create_new_version_from_approved_task_and_retention_expiry(client, db_session, env_setup):
+    login_as(client, EDITOR_CREDS)
+    mp4_bytes = make_valid_mp4(width=1280, height=720, fps=25.0, duration_s=10.0)
+    r_create = client.post(
+        "/api/tasks",
+        files={"file": ("wersje.mp4", mp4_bytes, "video/mp4")},
+        data={"scope_face": "true", "scope_txt": "true", "scope_voice": "true"},
+    )
+    assert r_create.status_code == 201
+    tid = uuid.UUID(r_create.json()["id"])
+
+    settings = get_settings()
+    task = db_session.get(Task, tid)
+    assert task is not None
+    task.status = TaskStatus.REVIEW
+    task.progress_pct = 100
+    db_session.add(
+        Track(
+            task_id=tid,
+            category=TrackCategory.FACE,
+            pseudonym="Osoba 1",
+            is_reporter=False,
+            boxes=[[0, 20, 20, 60, 60]],
+            source=TrackSource.AUTO,
+            enabled=True,
+        )
+    )
+    db_session.commit()
+
+    prev_path = preview_file_path(str(tid), "mp4", root=settings.storage_root)
+    prev_path.write_bytes(b"PREVIEW_BYTES_" * 20)
+
+    appr = client.post(f"/api/tasks/{tid}/approve")
+    assert appr.status_code == 202
+    assert appr.json()["status"] == "approved"
+
+    # Create new editable version from approved task
+    r_ver = client.post(f"/api/tasks/{tid}/new-version")
+    assert r_ver.status_code == 201, r_ver.text
+    new_id = r_ver.json()["id"]
+    assert new_id != str(tid)
+    assert r_ver.json()["status"] == "review"
+    assert r_ver.json()["original_deleted"] is False
+
+    # New version has copied tracks and allows corrections + approval
+    r_rev = client.get(f"/api/tasks/{new_id}/review")
+    assert r_rev.status_code == 200
+    assert len(r_rev.json()["tracks"]) == 1
+    assert r_rev.json()["preview_version"] > 0
+
+    r_corr = client.post(
+        f"/api/tasks/{new_id}/corrections",
+        json={"disabled_track_ids": [r_rev.json()["tracks"][0]["id"]]},
+    )
+    assert r_corr.status_code == 200
+    assert r_corr.json()["tracks"][0]["enabled"] is False
+
+    # Expired original blocks new-version with 410 Gone
+    orig = db_session.get(EncryptedOriginal, tid)
+    assert orig is not None
+    orig.delete_at = 1
+    db_session.commit()
+    r_expired = client.post(f"/api/tasks/{tid}/new-version")
+    assert r_expired.status_code == 410

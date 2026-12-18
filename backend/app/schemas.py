@@ -141,6 +141,7 @@ class ReviewResponse(BaseModel):
     tracks: list[TrackResponse]
     speech_segments: list[SpeechSegmentResponse]
     preview_url: str
+    preview_version: int = 0
 
 
 class ManualTrackInput(BaseModel):

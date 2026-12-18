@@ -166,6 +166,14 @@ describe('ReviewPage – WF-23 i dostępna korekta klawiaturowa', () => {
 
     await waitFor(() => expect(dlBtn).not.toBeDisabled());
     expect(fetchMock).toHaveBeenCalledWith('/api/tasks/t1/corrections', expect.objectContaining({ method: 'POST' }));
+    expect(screen.getByRole('button', { name: pl.review.newVersion })).toBeInTheDocument();
+
+    // Domyślnie canvas nie blokuje kontrolek wideo (klasa .drawing jest wyłączona do czasu włączenia trybu rysowania)
+    const canvas = document.querySelector('.player canvas') as HTMLCanvasElement;
+    expect(canvas).not.toBeNull();
+    expect(canvas.classList.contains('drawing')).toBe(false);
+    await user.click(screen.getByRole('checkbox', { name: pl.review.drawMode }));
+    expect(canvas.classList.contains('drawing')).toBe(true);
   });
 });
 

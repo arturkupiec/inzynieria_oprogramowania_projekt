@@ -312,6 +312,41 @@ def after_audio_render(
     return {"task_id": task_id, "status": TaskStatus.RENDERING.value}
 
 
+@celery_app.task(name="backend.after_preview_audio", queue="backend")
+def after_preview_audio(
+    audio_result: dict[str, Any] | None,
+    task_id: str,
+    dek_b64: str,
+) -> dict[str, Any]:
+    """Update preview after audio.render_audio finishes during review corrections."""
+    settings = get_settings()
+    ensure_storage_dirs(settings.storage_root)
+    audio_path = (audio_result or {}).get("audio_path")
+
+    session_factory = get_session_factory()
+    with session_factory() as db:
+        task = db.get(Task, uuid.UUID(task_id))
+        if task is None:
+            return {"task_id": task_id, "status": "missing"}
+        ext = task.media_format or "mp4"
+
+    if ext == "mp3":
+        dest_prev = preview_file_path(task_id, "mp3", root=settings.storage_root)
+        dest_prev.parent.mkdir(parents=True, exist_ok=True)
+        if audio_path and Path(audio_path).is_file():
+            tmp_prev = dest_prev.with_suffix(".mp3.tmp")
+            shutil.copy2(str(audio_path), str(tmp_prev))
+            shutil.move(str(tmp_prev), str(dest_prev))
+        return {"task_id": task_id, "preview_path": str(dest_prev)}
+
+    celery_app.send_task(
+        "video.render_preview",
+        args=[task_id, dek_b64, audio_path],
+        queue="video",
+    )
+    return {"task_id": task_id, "status": "rendering_preview"}
+
+
 @celery_app.task(name="backend.finalize_approval", queue="backend")
 def finalize_approval(
     render_result: dict[str, Any] | None,

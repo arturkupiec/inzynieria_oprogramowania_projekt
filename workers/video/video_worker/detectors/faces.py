@@ -122,6 +122,20 @@ class FaceDetector:
         if not hasattr(cv2, "FaceDetectorYN"):
             return False
         onnx_path = self.models_path / YUNET_FILENAME
+        if not onnx_path.is_file() and os.getenv("VIDEO_AUTO_DOWNLOAD_YUNET", "0").strip() in {"1", "true", "yes"}:
+            try:
+                import urllib.request
+
+                self.models_path.mkdir(parents=True, exist_ok=True)
+                tmp_path = onnx_path.with_suffix(".onnx.part")
+                url = "https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx"
+                logger.info("Pobieranie szybkiego detektora twarzy YuNet (MIT) -> %s", onnx_path)
+                req = urllib.request.Request(url, headers={"User-Agent": "ReportersWatch/1.0"})
+                with urllib.request.urlopen(req, timeout=30) as resp, open(tmp_path, "wb") as out:
+                    out.write(resp.read())
+                tmp_path.replace(onnx_path)
+            except Exception as exc:
+                logger.warning("Nie udało się pobrać YuNet (%s); używam kolejnego detektora.", exc)
         if not onnx_path.is_file():
             return False
         try:

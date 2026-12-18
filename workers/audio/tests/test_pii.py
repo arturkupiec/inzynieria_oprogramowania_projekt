@@ -166,3 +166,31 @@ def test_word_timestamp_mapping_and_segment_splitting() -> None:
 
     assert len(keep_recs) == 3
     assert all(r.speaker == "Osoba 1" and not r.is_reporter for r in records)
+
+
+def test_spoken_phone_hundreds_extended_birthdate_and_spoken_plates() -> None:
+    detector = PiiDetector(use_presidio=False)
+
+    # Phone spoken with hundreds ("dwieście", "pięćset") and context keyword
+    phone_txt = "Mój numer telefonu to pięćset jeden dwieście trzydzieści cztery pięćset sześćdziesiąt siedem."
+    phone_matches = detector.detect_text(phone_txt, language="pl")
+    assert any(m.pii_type == PiiType.PHONE for m in phone_matches)
+
+    # Phone spoken with hundreds without context keyword
+    bare_phone = "Zadzwoń pod sześćset dwanaście trzysta czterdzieści pięć sto osiemdziesiąt dziewięć."
+    assert any(m.pii_type == PiiType.PHONE for m in detector.detect_text(bare_phone, language="pl"))
+
+    # Extended birth date context + spoken year
+    bday_txt = "Przyszedłem na świat piętnastego maja tysiąc dziewięćset dziewięćdziesiątego roku w Krakowie."
+    bday_matches = detector.detect_text(bday_txt, language="pl")
+    assert any(m.pii_type == PiiType.BIRTH_DATE for m in bday_matches)
+
+    bday_txt2 = "Rok urodzenia 19 05 1988 oraz urodziny: 19 maja 1988."
+    assert any(m.pii_type == PiiType.BIRTH_DATE for m in detector.detect_text(bday_txt2, language="pl"))
+
+    # Spoken license plate with phonetic letters & spoken numbers
+    plate_txt1 = "Samochód ma tablice rejestracyjne wu a jeden dwa trzy cztery pięć."
+    assert any(m.pii_type == PiiType.LICENSE_PLATE for m in detector.detect_text(plate_txt1, language="pl"))
+
+    plate_txt2 = "Rejestracja KR sto dwadzieścia trzy cztery pięć."
+    assert any(m.pii_type == PiiType.LICENSE_PLATE for m in detector.detect_text(plate_txt2, language="pl"))

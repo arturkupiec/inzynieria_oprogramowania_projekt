@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import logging
+import os
 import shutil
 import time
 from pathlib import Path
@@ -19,6 +20,7 @@ from shared.storage import (
     ephemeral_work_dir,
     original_file_path,
     output_file_path,
+    preview_file_path,
     work_dir_path,
 )
 from video_worker.celery_app import celery_app
@@ -123,6 +125,7 @@ def run_process_file(
 
             frames_count = 0
             last_pct = 5
+            preview_preset = os.getenv("VIDEO_PREVIEW_PRESET") or None
             with VideoWriterPipe(
                 output_path=video_anon_path,
                 width=meta.width,
@@ -131,6 +134,7 @@ def run_process_file(
                 codec=meta.codec,
                 container=ext,
                 audio_path=None,
+                preset=preview_preset,
             ) as writer:
                 for fidx, frame in iter_video_frames(input_path, meta=meta):
                     if pipeline is not None:
@@ -308,6 +312,72 @@ def run_render_final(
             eng.dispose()
 
 
+def run_render_preview(
+    task_id: str,
+    dek_b64: str,
+    audio_path: str | None = None,
+    *,
+    engine: sa.Engine | None = None,
+    storage_root: Path | None = None,
+) -> dict[str, Any]:
+    """Re-render preview video reflecting updated enabled/disabled/manual tracks (no AI re-detection)."""
+    dek = _decode_dek(dek_b64)
+    own_engine = engine is None
+    eng = engine or create_db_engine()
+    ensure_storage_dirs(root=storage_root)
+
+    try:
+        ctx = load_task_context(eng, task_id)
+        enabled_tracks = load_enabled_tracks(eng, task_id)
+        by_frame = index_tracks_by_frame(enabled_tracks)
+        ext = normalize_container(ctx.media_format)
+        enc_path = _resolve_original_path(ctx, storage_root=storage_root)
+        dest_preview = preview_file_path(task_id, ext, root=storage_root)
+        dest_preview.parent.mkdir(parents=True, exist_ok=True)
+
+        # Reuse updated audio_path if provided, else keep anonymized audio from current preview
+        if audio_path and Path(audio_path).is_file():
+            valid_audio: str | None = audio_path
+        elif dest_preview.is_file():
+            valid_audio = str(dest_preview)
+        else:
+            valid_audio = None
+
+        rng = np.random.default_rng()
+        preview_preset = os.getenv("VIDEO_PREVIEW_PRESET") or "veryfast"
+
+        with ephemeral_work_dir(f"{task_id}_preview_render", root=storage_root) as tmp_dir:
+            input_path = tmp_dir / f"input.{ext}"
+            temp_prev = tmp_dir / f"preview.{ext}"
+            decrypt_file_to_path(enc_path, input_path, dek, ctx.original_nonce, task_id)
+            meta = probe_video(input_path, fallback_codec=ctx.video_codec, fallback_container=ext)
+            fps = meta.fps if meta.fps > 0 else (ctx.fps or 25.0)
+
+            with VideoWriterPipe(
+                output_path=temp_prev,
+                width=meta.width,
+                height=meta.height,
+                fps=fps,
+                codec=meta.codec,
+                container=ext,
+                audio_path=valid_audio,
+                preset=preview_preset,
+            ) as writer:
+                for fidx, frame in iter_video_frames(input_path, meta=meta):
+                    masked = apply_tracks_to_frame(frame, fidx, by_frame, rng=rng)
+                    writer.write(masked)
+
+            shutil.move(str(temp_prev), str(dest_preview))
+
+        return {
+            "task_id": task_id,
+            "preview_path": str(dest_preview),
+        }
+    finally:
+        if own_engine:
+            eng.dispose()
+
+
 def run_extract_face_embeddings(
     photo_paths: Sequence[str],
     *,
@@ -360,6 +430,11 @@ def track_manual_mask(task_id: str, track_id: str, dek_b64: str) -> dict[str, An
 @celery_app.task(name="video.render_final")
 def render_final(task_id: str, dek_b64: str, audio_path: str | None = None) -> dict[str, Any]:
     return run_render_final(task_id=task_id, dek_b64=dek_b64, audio_path=audio_path)
+
+
+@celery_app.task(name="video.render_preview")
+def render_preview(task_id: str, dek_b64: str, audio_path: str | None = None) -> dict[str, Any]:
+    return run_render_preview(task_id=task_id, dek_b64=dek_b64, audio_path=audio_path)
 
 
 @celery_app.task(name="video.extract_face_embeddings")

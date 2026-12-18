@@ -52,9 +52,11 @@ from app.security import decrypt_text_field, encrypt_text_field
 from app.tasks import finalize_task_approval
 from shared.crypto import (
     derive_kek_argon2id,
+    encrypt_stream_to_file,
     generate_dek,
     generate_nonce,
     generate_salt,
+    iter_decrypted_chunks,
     secure_delete_file,
     unwrap_dek,
     wrap_dek,
@@ -172,11 +174,15 @@ def _build_review_response(task: Task, db: Session) -> ReviewResponse:
         for s in segments
     ]
 
+    prev_path = preview_file_path(str(task.id), task.media_format or "mp4", root=cfg.shared.storage_root)
+    preview_version = int(prev_path.stat().st_mtime_ns) if prev_path.is_file() else 0
+
     return ReviewResponse(
         task=task_to_response(task, db, cfg.shared.storage_root),
         tracks=track_items,
         speech_segments=segment_items,
         preview_url=f"/api/tasks/{task.id}/preview",
+        preview_version=preview_version,
     )
 
 
@@ -659,23 +665,235 @@ def save_task_corrections(
     )
     db.commit()
 
-    # Dispatch forward tracking for newly created manual video masks (WF-22)
+    # Dispatch forward tracking for newly created manual video masks and refresh preview
+    has_video_changes = bool(
+        payload.disabled_track_ids or payload.enabled_track_ids or created_manual_track_ids
+    )
+    has_speech_changes = bool(payload.speech_updates or payload.manual_speech_beeps)
     if (
-        created_manual_track_ids
-        and task.media_format in ("mp4", "mov")
+        (has_video_changes or has_speech_changes)
         and task.processing_wrapped_key
         and cfg.celery_dispatch_enabled
     ):
         dek = unwrap_dek(task.processing_wrapped_key, cfg.shared.server_master_key)
         dek_b64 = base64.b64encode(dek).decode("ascii")
-        for track_id_str in created_manual_track_ids:
-            celery_app.send_task(
-                "video.track_manual_mask",
-                args=[str(task.id), track_id_str, dek_b64],
-                queue="video",
-            )
+        tid = str(task.id)
+
+        if task.media_format == "mp3":
+            if has_speech_changes:
+                audio_sig = signature("audio.render_audio", args=[tid, dek_b64], queue="audio", immutable=True)
+                prev_sig = signature("backend.after_preview_audio", args=[tid, dek_b64], queue="backend")
+                chain(audio_sig, prev_sig).apply_async()
+        elif task.media_format in ("mp4", "mov"):
+            if has_speech_changes:
+                audio_sig = signature("audio.render_audio", args=[tid, dek_b64], queue="audio", immutable=True)
+                after_audio_sig = signature("backend.after_preview_audio", args=[tid, dek_b64], queue="backend")
+                preview_sig = chain(audio_sig, after_audio_sig)
+            else:
+                preview_sig = signature(
+                    "video.render_preview", args=[tid, dek_b64], queue="video", immutable=True
+                )
+
+            if created_manual_track_ids:
+                track_sigs = [
+                    signature(
+                        "video.track_manual_mask",
+                        args=[tid, track_id_str, dek_b64],
+                        queue="video",
+                        immutable=True,
+                    )
+                    for track_id_str in created_manual_track_ids
+                ]
+                if len(track_sigs) == 1:
+                    chain(track_sigs[0], preview_sig).apply_async()
+                else:
+                    chord(track_sigs, preview_sig).apply_async()
+            else:
+                preview_sig.apply_async()
 
     return _build_review_response(task, db)
+
+
+class _ChunkStreamReader:
+    """Minimal readable binary stream adapter over decrypted AES-GCM chunks (no disk plaintext)."""
+
+    def __init__(self, chunks: Iterator[bytes]) -> None:
+        self._chunks = chunks
+        self._buf = bytearray()
+
+    def read(self, size: int = -1) -> bytes:
+        if size is None or size < 0:
+            for chunk in self._chunks:
+                self._buf.extend(chunk)
+            out = bytes(self._buf)
+            self._buf.clear()
+            return out
+        while len(self._buf) < size:
+            try:
+                self._buf.extend(next(self._chunks))
+            except StopIteration:
+                break
+        out = bytes(self._buf[:size])
+        del self._buf[:size]
+        return out
+
+
+@router.post("/{task_id}/new-version", response_model=TaskResponse, status_code=status.HTTP_201_CREATED)
+def create_task_new_version(
+    task_id: uuid.UUID,
+    request: Request,
+    editor: User = Depends(require_roles(UserRole.EDITOR)),
+    db: Session = Depends(get_db),
+) -> TaskResponse:
+    """Create a fresh editable REVIEW version from a non-expired encrypted original."""
+    cfg = get_backend_config()
+    ensure_storage_dirs(cfg.shared.storage_root)
+    task = _get_owned_file_task(db, task_id, editor)
+
+    if task.type != TaskType.FILE:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Nową wersję można utworzyć wyłącznie dla zadań plikowych.",
+        )
+
+    now = int(time.time())
+    orig = db.get(EncryptedOriginal, task.id)
+    if (
+        orig is None
+        or task.original_deleted
+        or (orig.delete_at is not None and orig.delete_at <= now)
+        or not Path(orig.path).is_file()
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_410_GONE,
+            detail="Okres retencji upłynął — oryginał został trwale usunięty i nie można utworzyć nowej wersji.",
+        )
+
+    old_kek = derive_kek_argon2id(cfg.shared.restorer_key_password, orig.kdf_salt)
+    old_dek = unwrap_dek(orig.wrapped_key, old_kek)
+
+    new_task_id = uuid.uuid4()
+    new_dek = generate_dek()
+    new_nonce = generate_nonce()
+    new_salt = generate_salt()
+    new_enc_path = original_file_path(str(new_task_id), root=cfg.shared.storage_root)
+
+    stream = _ChunkStreamReader(iter_decrypted_chunks(Path(orig.path), old_dek, orig.nonce, str(task.id)))
+    sha256_hex, bytes_in = encrypt_stream_to_file(
+        source=stream,
+        dest_path=new_enc_path,
+        dek=new_dek,
+        base_nonce=new_nonce,
+        task_id=str(new_task_id),
+    )
+
+    new_restorer_kek = derive_kek_argon2id(cfg.shared.restorer_key_password, new_salt)
+    new_restorer_wrapped = wrap_dek(new_dek, new_restorer_kek)
+    new_processing_wrapped = wrap_dek(new_dek, cfg.shared.server_master_key)
+
+    new_task = Task(
+        id=new_task_id,
+        owner_id=editor.id,
+        type=TaskType.FILE,
+        original_filename=task.original_filename,
+        media_format=task.media_format,
+        video_codec=task.video_codec,
+        width=task.width,
+        height=task.height,
+        fps=task.fps,
+        scope_face=task.scope_face,
+        scope_txt=task.scope_txt,
+        scope_voice=task.scope_voice,
+        reporter_id=task.reporter_id,
+        status=TaskStatus.REVIEW,
+        progress_pct=100,
+        retention_s=task.retention_s,
+        processing_wrapped_key=new_processing_wrapped,
+        original_deleted=False,
+        created_at=now,
+    )
+    new_orig = EncryptedOriginal(
+        task_id=new_task_id,
+        path=str(new_enc_path),
+        nonce=new_nonce,
+        wrapped_key=new_restorer_wrapped,
+        kdf_salt=new_salt,
+        sha256=sha256_hex,
+        delete_at=None,
+    )
+    old_stats = db.get(TaskStats, task.id)
+    new_stats = TaskStats(
+        task_id=new_task_id,
+        faces=old_stats.faces if old_stats else 0,
+        plates=old_stats.plates if old_stats else 0,
+        texts=old_stats.texts if old_stats else 0,
+        words_removed=old_stats.words_removed if old_stats else 0,
+        frames=old_stats.frames if old_stats else 0,
+        fps=old_stats.fps if old_stats else float(task.fps or 0.0),
+        rtf=old_stats.rtf if old_stats else 0.0,
+        bytes_in=old_stats.bytes_in if old_stats else bytes_in,
+        duration_s=old_stats.duration_s if old_stats else 0,
+    )
+    db.add(new_task)
+    db.add(new_orig)
+    db.add(new_stats)
+
+    old_tracks = db.scalars(select(Track).where(Track.task_id == task.id)).all()
+    for tr in old_tracks:
+        db.add(
+            Track(
+                task_id=new_task_id,
+                category=tr.category,
+                pseudonym=tr.pseudonym,
+                is_reporter=tr.is_reporter,
+                boxes=list(tr.boxes or []),
+                source=tr.source,
+                enabled=tr.enabled,
+            )
+        )
+
+    old_segs = db.scalars(select(SpeechSegment).where(SpeechSegment.task_id == task.id)).all()
+    for seg in old_segs:
+        db.add(
+            SpeechSegment(
+                task_id=new_task_id,
+                speaker=seg.speaker,
+                start_ms=seg.start_ms,
+                end_ms=seg.end_ms,
+                text_encrypted=seg.text_encrypted,
+                pii_type=seg.pii_type,
+                action=seg.action,
+                source=seg.source,
+                is_reporter=seg.is_reporter,
+            )
+        )
+
+    ext = task.media_format or "mp4"
+    old_preview = preview_file_path(str(task.id), ext, root=cfg.shared.storage_root)
+    new_preview = preview_file_path(str(new_task_id), ext, root=cfg.shared.storage_root)
+    new_preview.parent.mkdir(parents=True, exist_ok=True)
+    if old_preview.is_file():
+        shutil.copy2(str(old_preview), str(new_preview))
+    else:
+        old_output = output_file_path(str(task.id), ext, root=cfg.shared.storage_root)
+        if old_output.is_file():
+            shutil.copy2(str(old_output), str(new_preview))
+
+    log_audit_event(
+        db=db,
+        action=AuditAction.TASK_CREATED,
+        ip=get_client_ip(request),
+        user_id=editor.id,
+        task_id=new_task_id,
+        details={
+            "filename": new_task.original_filename,
+            "cloned_from_task_id": str(task.id),
+            "media_format": new_task.media_format,
+            "retention_s": new_task.retention_s,
+        },
+    )
+    db.commit()
+    return task_to_response(new_task, db, cfg.shared.storage_root)
 
 
 @router.post("/{task_id}/approve", response_model=TaskResponse, status_code=status.HTTP_202_ACCEPTED)

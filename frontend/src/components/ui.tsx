@@ -61,4 +61,13 @@ export function SelectField({ label, value, onChange, children, id }: { label: s
 }
 
 export const fmtTime = (ts?: number | null) => (ts ? new Date(ts * 1000).toLocaleString('pl-PL') : '—');
+export function fmtCountdown(remainingSeconds: number): string {
+  const s = Math.max(0, Math.floor(remainingSeconds));
+  const d = Math.floor(s / 86400);
+  const h = Math.floor((s % 86400) / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = s % 60;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return d > 0 ? `${d} d ${pad(h)}:${pad(m)}:${pad(sec)}` : `${pad(h)}:${pad(m)}:${pad(sec)}`;
+}
 export const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));

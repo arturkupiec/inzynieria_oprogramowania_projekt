@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type DragEvent, type FormEvent } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { api } from '../api';
-import { Btn, Check, Field, Msg, SelectField, errText, fmtTime, usePageTitle } from '../components/ui';
+import { Btn, Check, Field, Msg, SelectField, errText, fmtCountdown, fmtTime, usePageTitle } from '../components/ui';
 import { pl } from '../i18n/pl';
 import type { Reporter, Task } from '../types';
 
@@ -10,6 +10,7 @@ const okType = (name: string) => /\.(mp4|mov|mp3)$/i.test(name);
 
 export function TasksPage() {
   usePageTitle(pl.tasks.title);
+  const nav = useNavigate();
   const [file, setFile] = useState<File | null>(null);
   const [face, setFace] = useState(true);
   const [txt, setTxt] = useState(true);
@@ -19,6 +20,7 @@ export function TasksPage() {
   const [retErr, setRetErr] = useState('');
   const [reporters, setReporters] = useState<Reporter[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
+  const [nowTs, setNowTs] = useState(() => Math.floor(Date.now() / 1000));
   const [error, setError] = useState('');
   const [ok, setOk] = useState('');
   const [busy, setBusy] = useState(false);
@@ -34,6 +36,14 @@ export function TasksPage() {
     const t = setInterval(load, 2000);
     return () => clearInterval(t);
   }, [load]);
+
+  useEffect(() => {
+    const hasCountdown = tasks.some((t) => t.status === 'approved' && !t.original_deleted && !!t.delete_at);
+    if (!hasCountdown) return;
+    setNowTs(Math.floor(Date.now() / 1000));
+    const t = setInterval(() => setNowTs(Math.floor(Date.now() / 1000)), 1000);
+    return () => clearInterval(t);
+  }, [tasks]);
 
   function pick(f: File | null) {
     setOk('');
@@ -77,6 +87,11 @@ export function TasksPage() {
   async function del(id: string) {
     if (!window.confirm(pl.tasks.deleteConfirm)) return;
     try { await api.deleteTask(id); setOk(pl.tasks.deleted); load(); } catch (err) { setError(errText(err)); }
+  }
+  async function cloneVersion(id: string) {
+    setError('');
+    try { const next = await api.newVersion(id); nav(`/tasks/${next.id}/review`); }
+    catch (err) { setError(errText(err)); }
   }
 
   return (
@@ -123,13 +138,19 @@ export function TasksPage() {
           <tbody>
             {tasks.map((t) => (
               <tr key={t.id}>
-                <td>{t.original_filename ?? t.id}{t.original_deleted && <> <span className="badge">{pl.tasks.originalDeleted}</span></>}</td>
+                <td>{t.original_filename ?? t.id}{t.original_deleted && <> <span className="badge">{pl.tasks.originalDeleted}</span></>}
+                  {t.status === 'approved' && !t.original_deleted && t.delete_at && t.delete_at > nowTs && (
+                    <div><small>{pl.tasks.retentionLeft}: {fmtCountdown(t.delete_at - nowTs)}</small></div>
+                  )}</td>
                 <td><span className={`badge ${t.status}`}>{pl.status[t.status] ?? t.status}</span>
                   {t.status === 'failed' && t.error_message && <div>{t.error_message}</div>}</td>
                 <td><progress value={t.progress_pct} max={100} aria-label={`${pl.tasks.colProgress}: ${t.original_filename ?? ''}`} /> {t.progress_pct}%</td>
                 <td>{fmtTime(t.created_at)}</td>
                 <td className="row">
                   {(t.status === 'review' || t.status === 'approved') && <Link to={`/tasks/${t.id}/review`}>{pl.tasks.review}<span className="visually-hidden">: {t.original_filename}</span></Link>}
+                  {t.status === 'approved' && !t.original_deleted && (t.delete_at == null || t.delete_at > nowTs) && (
+                    <Btn variant="secondary" onPress={() => cloneVersion(t.id)}>{pl.tasks.newVersion}<span className="visually-hidden">: {t.original_filename}</span></Btn>
+                  )}
                   <Link to={`/stats?task=${t.id}`}>{pl.tasks.stats}<span className="visually-hidden">: {t.original_filename}</span></Link>
                   {(t.status === 'approved' || t.status === 'failed') && <Btn variant="secondary" onPress={() => del(t.id)}>{pl.tasks.deleteResult}<span className="visually-hidden">: {t.original_filename}</span></Btn>}
                 </td>

@@ -1,0 +1,38 @@
+# Kontrola wersji i dokumentacja
+.git/
+.gitignore
+docs/
+tests/
+*.pdf
+README.md
+LICENSES.md
+
+# Środowisko i sekrety (przekazywane w runtime przez Compose)
+.env
+.env.*
+
+# Cache i artefakty Pythona (zapobiega unieważnianiu cache przed pip install)
+**/__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+
+# Frontend i testy E2E
+**/node_modules/
+frontend/dist/
+playwright-report/
+test-results/
+
+# Dane lokalne i tymczasowe
+storage/
+models_cache/
+.DS_Store
+Thumbs.db
+*.log
+*.sqlite3
+*.db

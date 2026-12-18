@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type MouseEvent } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api, saveBlob } from '../api';
-import { Btn, Check, Field, Msg, SelectField, errText, usePageTitle } from '../components/ui';
+import { Btn, Check, Field, Msg, SelectField, errText, fmtCountdown, usePageTitle } from '../components/ui';
 import { pl } from '../i18n/pl';
 import type { Category, Corrections, Review, SpeechSegment, Track } from '../types';
 
@@ -14,6 +14,7 @@ const PII_PL: Record<string, string> = {
 export function ReviewPage() {
   usePageTitle(pl.review.title);
   const { id = '' } = useParams();
+  const nav = useNavigate();
   const [data, setData] = useState<Review | null>(null);
   const [tracks, setTracks] = useState<Track[]>([]);
   const [segs, setSegs] = useState<SpeechSegment[]>([]);
@@ -30,6 +31,12 @@ export function ReviewPage() {
   const [startMs, setStartMs] = useState('0');
   const [endMs, setEndMs] = useState('1000');
   const [curTime, setCurTime] = useState(0);
+  const [playing, setPlaying] = useState(false);
+  const [drawMode, setDrawMode] = useState(false);
+  const [showOverlay, setShowOverlay] = useState(true);
+  const [previewVer, setPreviewVer] = useState(0);
+  const [refreshingPreview, setRefreshingPreview] = useState(false);
+  const [nowTs, setNowTs] = useState(() => Math.floor(Date.now() / 1000));
   const [drag, setDrag] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
   const [error, setError] = useState('');
   const [ok, setOk] = useState('');
@@ -40,6 +47,7 @@ export function ReviewPage() {
 
   const apply = useCallback((r: Review) => {
     setData(r); setTracks(r.tracks ?? []); setSegs(r.speech_segments ?? []);
+    if (r.preview_version) setPreviewVer(r.preview_version);
     setToggled({}); setSpeechDiff({}); setManualTracks([]); setManualBeeps([]);
   }, []);
 
@@ -54,6 +62,16 @@ export function ReviewPage() {
   const curFrame = Math.max(0, Math.round(curTime * fps));
   const approved = task?.status === 'approved';
   const rendering = task?.status === 'rendering';
+  const remainingRetS = task?.delete_at ? Math.max(0, task.delete_at - nowTs) : null;
+  const canCreateNewVersion = !!approved && !task?.original_deleted && (remainingRetS === null || remainingRetS > 0);
+
+  // Odświeżanie licznika retencji co 1 s po zatwierdzeniu zadania.
+  useEffect(() => {
+    if (!approved || !task?.delete_at || task.original_deleted) return;
+    setNowTs(Math.floor(Date.now() / 1000));
+    const t = setInterval(() => setNowTs(Math.floor(Date.now() / 1000)), 1000);
+    return () => clearInterval(t);
+  }, [approved, task?.delete_at, task?.original_deleted]);
 
   // Jeśli zadanie się renderuje, odpytujemy status co 2 s aż do approved/failed.
   useEffect(() => {
@@ -76,29 +94,32 @@ export function ReviewPage() {
     const ctx = c.getContext('2d');
     if (!ctx) return;
     ctx.clearRect(0, 0, vw, vh);
+    if (!showOverlay && !drawMode && !drag) return;
     ctx.font = 'bold 18px sans-serif';
     ctx.lineWidth = 3;
-    for (const tr of tracks) {
-      const box = tr.boxes.find((b) => Math.abs(b[0] - curFrame) <= 1);
-      if (!box) continue;
-      const [, x, y, w, h] = box;
-      const on = tr.enabled && !tr.is_reporter;
-      ctx.strokeStyle = tr.is_reporter ? '#18a558' : on ? '#ffb703' : '#999999';
-      if (on) { ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.fillRect(x, y, w, h); }
-      ctx.strokeRect(x, y, w, h);
-      const label = trackName(tr);
-      ctx.fillStyle = '#000'; ctx.fillRect(x, Math.max(0, y - 24), ctx.measureText(label).width + 10, 24);
-      ctx.fillStyle = '#fff'; ctx.fillText(label, x + 5, Math.max(18, y - 6));
-    }
-    for (const m of manualTracks) {
-      if (curFrame < m.frame) continue;
-      ctx.strokeStyle = '#ff4d6d'; ctx.strokeRect(m.x, m.y, m.w, m.h);
+    if (showOverlay) {
+      for (const tr of tracks) {
+        const box = tr.boxes.find((b) => Math.abs(b[0] - curFrame) <= 1);
+        if (!box) continue;
+        const [, x, y, w, h] = box;
+        const on = tr.enabled && !tr.is_reporter;
+        ctx.strokeStyle = tr.is_reporter ? '#18a558' : on ? '#ffb703' : '#999999';
+        if (on) { ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.fillRect(x, y, w, h); }
+        ctx.strokeRect(x, y, w, h);
+        const label = trackName(tr);
+        ctx.fillStyle = '#000'; ctx.fillRect(x, Math.max(0, y - 24), ctx.measureText(label).width + 10, 24);
+        ctx.fillStyle = '#fff'; ctx.fillText(label, x + 5, Math.max(18, y - 6));
+      }
+      for (const m of manualTracks) {
+        if (curFrame < m.frame) continue;
+        ctx.strokeStyle = '#ff4d6d'; ctx.strokeRect(m.x, m.y, m.w, m.h);
+      }
     }
     if (drag) {
       ctx.strokeStyle = '#00e5ff';
       ctx.strokeRect(Math.min(drag.x0, drag.x1), Math.min(drag.y0, drag.y1), Math.abs(drag.x1 - drag.x0), Math.abs(drag.y1 - drag.y0));
     }
-  }, [tracks, manualTracks, curFrame, vw, vh, drag]);
+  }, [tracks, manualTracks, curFrame, vw, vh, drag, showOverlay, drawMode]);
 
   function toVideoCoords(e: MouseEvent<HTMLCanvasElement>) {
     const r = e.currentTarget.getBoundingClientRect();
@@ -108,16 +129,17 @@ export function ReviewPage() {
     };
   }
   function onDown(e: MouseEvent<HTMLCanvasElement>) {
+    if (!drawMode) return;
     const p = toVideoCoords(e);
     setDrag({ x0: p.x, y0: p.y, x1: p.x, y1: p.y });
   }
   function onMove(e: MouseEvent<HTMLCanvasElement>) {
-    if (!drag) return;
+    if (!drawMode || !drag) return;
     const p = toVideoCoords(e);
     setDrag({ ...drag, x1: p.x, y1: p.y });
   }
   function onUp() {
-    if (!drag) return;
+    if (!drawMode || !drag) return;
     const x = Math.min(drag.x0, drag.x1), y = Math.min(drag.y0, drag.y1);
     const w = Math.abs(drag.x1 - drag.x0), h = Math.abs(drag.y1 - drag.y0);
     setDrag(null);
@@ -156,6 +178,34 @@ export function ReviewPage() {
     return { enabled_track_ids, disabled_track_ids, manual_tracks: manualTracks, speech_updates, manual_speech_beeps: manualBeeps };
   }
 
+  // Po zapisaniu korekt odpytujemy preview_version aż worker przeliczy podgląd wideo.
+  useEffect(() => {
+    if (!refreshingPreview) return;
+    const initialVer = data?.preview_version ?? 0;
+    let attempts = 0;
+    const timer = setInterval(async () => {
+      attempts += 1;
+      try {
+        const rev = await api.review(id);
+        if (rev.preview_version && rev.preview_version !== initialVer) {
+          const resumeAt = mediaRef.current?.currentTime ?? 0;
+          apply(rev);
+          setPreviewVer(rev.preview_version);
+          setRefreshingPreview(false);
+          setOk(pl.review.previewReady);
+          setTimeout(() => { if (mediaRef.current) mediaRef.current.currentTime = resumeAt; }, 150);
+          clearInterval(timer);
+          return;
+        }
+      } catch { /* ignore transient poll errors */ }
+      if (attempts >= 30) {
+        setRefreshingPreview(false);
+        clearInterval(timer);
+      }
+    }, 2000);
+    return () => clearInterval(timer);
+  }, [refreshingPreview, id, data?.preview_version, apply]);
+
   async function save() {
     setError(''); setOk('');
     const p = buildPayload() ?? {};
@@ -163,7 +213,13 @@ export function ReviewPage() {
     try {
       const res = await api.corrections(id, p);
       if (res && typeof res === 'object' && 'task' in (res as object)) apply(res as Review); else await load();
-      setOk(pl.review.saved);
+      const hasChanges = Object.keys(p).length > 0;
+      if (hasChanges) {
+        setRefreshingPreview(true);
+        setOk(pl.review.refreshingPreview);
+      } else {
+        setOk(pl.review.saved);
+      }
     } catch (err) { setError(errText(err)); } finally { setBusy(false); }
   }
 
@@ -186,8 +242,35 @@ export function ReviewPage() {
     catch (err) { setError(errText(err)); }
   }
 
+  async function createNewVersion() {
+    setError(''); setOk(''); setBusy(true);
+    try {
+      const next = await api.newVersion(id);
+      nav(`/tasks/${next.id}/review`);
+    } catch (err) { setError(errText(err)); } finally { setBusy(false); }
+  }
+
+  function togglePlay() {
+    const el = mediaRef.current;
+    if (!el) return;
+    if (el.paused) el.play().catch(() => undefined); else el.pause();
+  }
+  function seekBy(deltaS: number) {
+    const el = mediaRef.current;
+    if (!el) return;
+    el.currentTime = Math.max(0, el.currentTime + deltaS);
+  }
+  function manualRefreshPreview() {
+    const resumeAt = mediaRef.current?.currentTime ?? 0;
+    setPreviewVer(Date.now());
+    load().then(() => {
+      setTimeout(() => { if (mediaRef.current) mediaRef.current.currentTime = resumeAt; }, 150);
+    });
+  }
+
   const maxFrame = Math.max(1, ...tracks.flatMap((t) => t.boxes.map((b) => b[0])), curFrame);
-  const previewSrc = data?.preview_url || api.previewUrl(id);
+  const basePreview = data?.preview_url || api.previewUrl(id);
+  const previewSrc = previewVer ? `${basePreview}?v=${previewVer}` : basePreview;
 
   return (
     <>
@@ -200,14 +283,29 @@ export function ReviewPage() {
       <h2>{pl.review.player}</h2>
       {isAudio ? (
         <audio ref={(el) => { mediaRef.current = el; }} controls src={previewSrc} aria-label={pl.review.audio}
+          onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)}
           onTimeUpdate={(e) => setCurTime(e.currentTarget.currentTime)} />
       ) : (
         <div className="player">
           <video ref={(el) => { mediaRef.current = el; }} controls src={previewSrc} aria-label={pl.review.video}
+            onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)}
             onTimeUpdate={(e) => setCurTime(e.currentTarget.currentTime)} />
-          <canvas ref={canvasRef} aria-hidden="true" onMouseDown={onDown} onMouseMove={onMove} onMouseUp={onUp} />
+          <canvas ref={canvasRef} className={drawMode ? 'drawing' : undefined} aria-hidden="true"
+            onMouseDown={onDown} onMouseMove={onMove} onMouseUp={onUp} />
         </div>
       )}
+      <div className="row" style={{ marginTop: '0.5rem' }}>
+        <Btn variant="secondary" onPress={togglePlay}>{playing ? pl.review.pause : pl.review.play}</Btn>
+        <Btn variant="secondary" onPress={() => seekBy(-1)}>{pl.review.back1s}</Btn>
+        <Btn variant="secondary" onPress={() => seekBy(1)}>{pl.review.fwd1s}</Btn>
+        <Btn variant="secondary" onPress={manualRefreshPreview}>{pl.review.refreshPreview}</Btn>
+        {!isAudio && (
+          <>
+            <Check isSelected={showOverlay} onChange={setShowOverlay}>{pl.review.showOverlay}</Check>
+            <Check isSelected={drawMode} onChange={setDrawMode}>{pl.review.drawMode}</Check>
+          </>
+        )}
+      </div>
 
       {!isAudio && (
         <>
@@ -316,11 +414,25 @@ export function ReviewPage() {
 
       <hr />
       <div className="row">
-        <Btn variant="secondary" isDisabled={busy || rendering} onPress={save}>{pl.review.saveCorrections}</Btn>
+        <Btn variant="secondary" isDisabled={busy || rendering || approved} onPress={save}>{pl.review.saveCorrections}</Btn>
         <Btn isDisabled={busy || rendering || approved} onPress={approve}>{pl.review.approve}</Btn>
         <Btn variant="secondary" isDisabled={!approved} onPress={download}>{pl.review.download}</Btn>
+        {approved && (
+          <Btn variant="secondary" isDisabled={busy || !canCreateNewVersion} onPress={createNewVersion}>
+            {busy ? pl.review.creatingVersion : pl.review.newVersion}
+          </Btn>
+        )}
       </div>
       {!approved && <p>{pl.review.downloadDisabled}</p>}
+      {approved && (
+        <p className={canCreateNewVersion ? 'msg warn' : 'msg error'}>
+          {task?.original_deleted || remainingRetS === 0
+            ? pl.review.retentionExpired
+            : remainingRetS !== null
+              ? `${pl.review.retentionTimer}: ${fmtCountdown(remainingRetS)}`
+              : pl.review.newVersion}
+        </p>
+      )}
     </>
   );
 }
